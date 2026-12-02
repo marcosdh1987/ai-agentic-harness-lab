@@ -30,6 +30,11 @@ them.
 
 ## Operator's working preferences and roadmap — 2026-12-02
 
+- Permanent tool rule: use CLIs/APIs first, especially `gh` for GitHub changes;
+  reserve desktop control for visual UI checks or required manual authentication.
+  Never use desktop PR editing as a workaround for missing CLI authentication.
+  See `.github/standards.md` → Tool Selection and Shared Usage Budget. This rule
+  follows the user's explicit correction after costly desktop PR editing.
 - Work in small, reviewable contributions sized to the shared enterprise Codex
   five-hour usage window. Aim to finish and submit a PR or an update to the
   current PR in each window, reserving capacity for tests, review and handoff.
