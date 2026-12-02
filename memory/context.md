@@ -7,6 +7,90 @@ Goal: measure which harness + model + prompt combination produces the best resul
 at what cost, with what number of iterations. Inspired by SWE-bench methodology:
 frozen task + repo/base commit + harness strategy + validation + score + cost.
 
+## Operator's local model inventory — 2026-12-02
+
+The user supplied an LM Studio inventory screenshot and confirmed that all four
+models support vision. Use these installed models for this project's local-model
+work; image input through the lab's serving path has not yet been verified.
+
+| LM Studio display name | Publisher | Quantization | Format | Displayed size | Availability |
+| --- | --- | --- | --- | --- | --- |
+| Bonsai 27B | prism-ml | 2bit | MLX | 7.94 GB | In the current working set |
+| Qwen3.5 9B | qwen | Q4_K_M | GGUF | 6.10 GB | In the current working set |
+| Gemma 4 E4B | google | Q4_K_M | GGUF | 5.89 GB | In the current working set |
+| Qwen3.8 27B | qwen | 4bit | MLX | 14.98 GB | Excluded for now |
+
+**Do not load or run Qwen3.8 27B until the user says it is available again.**
+The user currently has many programs open and cannot accommodate it. Its
+presence in the installed-model list does not override this restriction.
+The other three are candidates, not a statement that they are currently loaded
+or can run simultaneously. Display names and disk sizes above come from the
+screenshot; discover exact serving IDs before execution rather than inventing
+them.
+
+## Operator's working preferences and roadmap — 2026-12-02
+
+- Permanent tool rule: use CLIs/APIs first, especially `gh` for GitHub changes;
+  reserve desktop control for visual UI checks or required manual authentication.
+  Never use desktop PR editing as a workaround for missing CLI authentication.
+  See `.github/standards.md` → Tool Selection and Shared Usage Budget. This rule
+  follows the user's explicit correction after costly desktop PR editing.
+- Work in small, reviewable contributions sized to the shared enterprise Codex
+  five-hour usage window. Aim to finish and submit a PR or an update to the
+  current PR in each window, reserving capacity for tests, review and handoff.
+  Check actual remaining usage/reset times when available; percentages are
+  account-wide snapshots, not a guaranteed task budget. Preserve a clear resume
+  point when work must continue after a reset; do not promise automatic resumption.
+- Immediate authorized priority: finish the existing racing recording-studio PR
+  (#73), including review fixes, integration with current main, validation and
+  publication. Keep larger functionality in separate contributions.
+- Periodically propose small, evidence-backed robustness, efficiency,
+  performance or maintainability improvements after inspecting current upstream.
+  Keep these bounded; avoid speculative broad refactors.
+- Grow the benchmark suite gradually to three or four tasks of increasing
+  difficulty. Racing is the simplest. Games must be versioned in the repository,
+  launchable from the main lab UI/server, measurable across models and inspectable
+  with ghost comparisons and overview/follow camera views.
+- Support subscription/cloud coding agents (Codex, Gemini, Claude Code) and
+  local serving applications exposing OpenAI-compatible APIs, not just LM Studio.
+  The user named Lemonade and FastFlowLM as additional intended options; verify
+  each application's actual interface before claiming support.
+- Add a distinct vision-only racing condition: models decide from rendered game
+  frames, like a human driver, without access to privileged numerical car/road
+  observations. Retain the existing structured-text condition for comparison.
+  Vision support in installed models is not proof that the lab transport already
+  supports image input. Stage transport, capture, scoring and provenance work in
+  separately reviewable milestones; use the three available local models above.
+- Next-window priorities after the recording-studio update: connect graded racing
+  runs to the studio with verified engine/condition provenance; make the text-only
+  workflow portable so Marcos can pull, restart the main server, run his own
+  models on his hardware and compare ghosts from both cameras; then add vision.
+  Preserve the separate racing-classification parsing bugs as a small correctness
+  follow-up. Do not confuse an implemented adapter with a provider tested live.
+- The user explicitly deferred keyboard/steering calibration and vision to the
+  next PR/reset on 2026-12-02. In data mode, 0.5-second keyboard sampling loses
+  short taps and holds full steering too long; S is brake-only. Plan responsive
+  human input and versioned reverse/physics separately, preserving old replays.
+  Include the user's verified 15.73-second standard-rules lap in the current demo
+  checkpoint set with its original cadence; mixed demos are visual evidence only.
+- GitHub CLI authentication was authorized as `mmerino-xmartlabs` with
+  `GH_CONFIG_DIR=/private/tmp/harness-lab-gh-xmartlabs`; unset inherited
+  `GITHUB_TOKEN`/`GH_TOKEN` when using this task-specific config, and verify the
+  login before mutations. The directory is temporary and may need renewal later.
+- Treat racing as a professional benchmark: define metric units and denominators,
+  record driving speed/outcomes separately from inference latency and wall time,
+  and distinguish invalid-action rates from provider/infrastructure failures.
+  The fixed circuit is the simplest baseline; future tasks should add progressively
+  harder reasoning/planning challenges. A static-track result alone does not
+  establish general reasoning ability.
+- Docker and LM Studio were open and authorized for testing on 2026-12-02.
+  Recheck their state in later sessions; this does not lift the Qwen3.8 exclusion.
+- GitHub work uses the verified `mmerino-xmartlabs` account through SSH alias
+  `github-xmartlabs` (`~/.ssh/config`), not the default Sephora API token. The
+  configured remote named `fork` is owned by `mauriciomerino-sephora`; the
+  Xmartlabs key's attempt to sync it was denied. Upstream `origin` and the
+  recording-studio PR branch are on `xmartlabs/sdlc-ml-python-harness-lab`.
+
 ## Active focus
 
 **Antigravity CLI as `antigravity_cli` (ADR-0096, uncommitted on `main`,
