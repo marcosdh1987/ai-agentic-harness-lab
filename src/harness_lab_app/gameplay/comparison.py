@@ -125,13 +125,27 @@ comparison_router = APIRouter(prefix="/api/gameplay/racing/comparisons")
 def current_comparison():
     store = ComparisonStore()
     selected = store.root / "selection.json"
-    return json.loads(selected.read_text()) if selected.is_file() else store.current()
+    if selected.is_file():
+        return json.loads(selected.read_text())
+    from harness_lab_app.gameplay.bundled_recordings import default_comparison
+
+    try:
+        return default_comparison(store) or store.current()
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(503, "Bundled racing checkpoints are unavailable") from exc
 
 
 @comparison_router.get("/episodes/{episode_id}/replay")
 def comparison_replay(episode_id: str):
     try:
-        return ComparisonStore().replay(episode_id)
+        from harness_lab_app.gameplay.bundled_recordings import (
+            ensure_bundled_recordings,
+        )
+
+        store = ComparisonStore()
+        if not store.path(episode_id).is_file():
+            ensure_bundled_recordings(store)
+        return store.replay(episode_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

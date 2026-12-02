@@ -75,6 +75,7 @@ def describe(replay: Replay) -> dict[str, Any]:
         if controller == "calibration"
         else model or "AI recording (model unreported)"
     )
+    label = str(policy.get("label") or label)
     last = replay.frames[-1].observation if replay.frames else replay.initial
     return {
         "episode_id": replay.config.episode_id,
@@ -113,8 +114,13 @@ def atomic_selection(store: ComparisonStore, value: dict) -> None:
 
 
 def make_selection(store: ComparisonStore, ids: list[str]) -> dict:
+    from harness_lab_app.gameplay.bundled_recordings import ensure_bundled_recordings
+
     if len(ids) != len(set(ids)):
         raise ValueError("Choose distinct recordings")
+    bundled = {
+        replay.config.episode_id: replay for replay in ensure_bundled_recordings(store)
+    }
     descriptors = []
     for ident in ids:
         replay = store.replay(ident)
@@ -123,8 +129,11 @@ def make_selection(store: ComparisonStore, ids: list[str]) -> dict:
             if replay.environment_id == "tidal-ring-data-v1"
             else RacingEnvironment
         )
-        with env_type() as env:
-            verify_replay(store.path(ident), env)
+        # Exact shipped artifacts already passed bounded cross-platform verification.
+        # Local or modified recordings retain the ordinary strict runtime check.
+        if replay != bundled.get(ident):
+            with env_type() as env:
+                verify_replay(store.path(ident), env)
         descriptors.append(describe(replay))
     condition = compatible_condition(descriptors)
     selection = {
@@ -138,6 +147,9 @@ def make_selection(store: ComparisonStore, ids: list[str]) -> dict:
 
 
 def catalog(store: ComparisonStore) -> list[dict]:
+    from harness_lab_app.gameplay.bundled_recordings import ensure_bundled_recordings
+
+    ensure_bundled_recordings(store)
     candidates = list((store.root / "runs").glob("compare-*/replay.json")) + list(
         get_settings().data_runs_dir.glob("race-*/gameplay/replay.json")
     )

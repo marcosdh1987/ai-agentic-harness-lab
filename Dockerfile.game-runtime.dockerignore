@@ -20,3 +20,5 @@
 !benchmarks/racing-play-v1/
 !benchmarks/racing-play-v1/starter/
 !benchmarks/racing-play-v1/starter/condition.mjs
+!benchmarks/racing-recordings-v1/
+!benchmarks/racing-recordings-v1/checkpoints.json.gz

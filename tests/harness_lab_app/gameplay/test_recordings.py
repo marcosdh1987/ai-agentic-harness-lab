@@ -20,11 +20,16 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_benchmark_human_upload_preserves_exact_short_trace(tmp_path, monkeypatch):
-    from harness_lab_app.gameplay import recordings
+    from harness_lab_app.gameplay import bundled_recordings, recordings
     from harness_lab_app.gameplay.comparison import BenchmarkEnvironment
 
     store = ComparisonStore(tmp_path)
     monkeypatch.setattr(recordings, "ComparisonStore", lambda: store)
+    monkeypatch.setattr(
+        bundled_recordings,
+        "get_settings",
+        lambda: SimpleNamespace(repo_root=tmp_path),
+    )
     monkeypatch.setattr(
         recordings, "BenchmarkEnvironment", lambda: BenchmarkEnvironment(runtime_url="")
     )

@@ -1,7 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
 import {createRace,stepRace,observeRace,baselineControls} from './racing.mjs';
-import {createComparisonGhost,COMPARISON_COLORS} from './comparisonGhost.mjs';
+import {createComparisonGhost,comparisonRecordingCondition,COMPARISON_COLORS} from './comparisonGhost.mjs';
+
+test('all five shipped checkpoints render distinct verified trajectories under their original rules',()=>{
+ const file=new URL('../../../benchmarks/racing-recordings-v1/checkpoints.json.gz',import.meta.url);
+ const {recordings}=JSON.parse(gunzipSync(readFileSync(file)).toString());
+ assert.equal(recordings.length,5);
+ const ghosts=recordings.map(replay=>createComparisonGhost(replay,comparisonRecordingCondition(replay,condition,true)));
+ for(const ghost of ghosts)ghost.advanceTo(360);
+ const positions=new Set(ghosts.map(ghost=>`${ghost.observation.x.toFixed(3)},${ghost.observation.z.toFixed(3)}`));
+ assert.ok(positions.size>=3,'actual model/human recordings must not collapse to identical scripted ghosts');
+ for(const ghost of ghosts){ghost.advanceTo(10000);assert.equal(ghost.ended,true);}
+ assert.equal(ghosts[4].observation.metrics.finished,1);
+});
 const condition={environment_id:'tidal-ring-data-v1',environment_version:'1',engine_sha256:'benchmark-build',seed:7,tick_rate:60,ticks_per_action:60,max_ticks:7200};
 function recording(count=8){
  const state=createRace(7),frames=[];
@@ -81,4 +95,17 @@ test('manual follow controls reject blocked or missing render states in each vie
  assert.equal(canFollowComparison(live,[],'replay'),false);
  assert.equal(canFollowComparison({episode_id:'recorded'},['recorded'],'replay'),true);
  assert.equal(canFollowComparison({episode_id:'nan',live_state:{x:NaN,z:2,heading:0}},[],'live'),false);
+});
+
+test('mixed demo opt-in derives each replay condition; ordinary comparisons remain strict',async()=>{
+ const {comparisonRecordingCondition}=await import('./comparisonGhost.mjs');
+ const replay=recording(0);
+ replay.environment_id='tidal-ring';replay.config.ticks_per_action=12;
+ replay.environment_provenance.engine_sha256='original-build';
+ assert.equal(comparisonRecordingCondition(replay,condition,false),condition);
+ assert.throws(()=>createComparisonGhost(replay,comparisonRecordingCondition(replay,condition,false)),/does not match/);
+ const own=comparisonRecordingCondition(replay,condition,true);
+ const ghost=createComparisonGhost(replay,own);ghost.advanceTo(120);
+ assert.equal(own.ticks_per_action,12);assert.equal(own.engine_sha256,'original-build');
+ assert.equal(ghost.observation.tick,0);
 });

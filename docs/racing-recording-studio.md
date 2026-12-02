@@ -23,6 +23,13 @@ To stop, use the same Compose arguments with `down` in place of `up ...`; omit
 
 ## Try it without a model
 
+A fresh studio includes a small [checkpoint pack](../benchmarks/racing-recordings-v1/README.md)
+with three actual local-model attempts, a SCRIPTED calibration racer and a verified
+human lap. Partial attempts and timeouts keep their labels. The human and model
+recordings have different input cadences, so this default demo is a visual
+comparison rather than a matched-condition benchmark. Existing selections and
+frozen model results take precedence. No model needs to be loaded to watch it.
+
 1. Click **Create two SCRIPTED examples**. They are reference controllers, not
    model performances or human recordings.
 2. Play the comparison. Switch **Overview camera** / **Follow camera**. The fitted
@@ -35,6 +42,11 @@ To stop, use the same Compose arguments with `down` in place of `up ...`; omit
    benchmark (0.5s inputs) rules. Use WASD/arrows, R to recover, Escape to pause.
    Save the verified run after it ends. A short recording ends explicitly; the
    server never appends invented idle actions.
+
+The game stage also has a camera switch, so overview/follow remains reachable
+while driving without scrolling. Pressing **1** while the canvas is focused
+selects the follow view for your car. Keyboard calibration and reverse gear are
+separate follow-ups; **S** currently brakes and **R** recovers at a checkpoint.
 5. Return to the studio, refresh saved recordings and select compatible sources.
    Human/human, human/AI, AI/AI and mixed groups use the same selector, up to eight
    participants. Matching build, environment, seed, cadence and horizon are

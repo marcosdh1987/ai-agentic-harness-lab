@@ -67,6 +67,16 @@ them.
   models on his hardware and compare ghosts from both cameras; then add vision.
   Preserve the separate racing-classification parsing bugs as a small correctness
   follow-up. Do not confuse an implemented adapter with a provider tested live.
+- The user explicitly deferred keyboard/steering calibration and vision to the
+  next PR/reset on 2026-12-02. In data mode, 0.5-second keyboard sampling loses
+  short taps and holds full steering too long; S is brake-only. Plan responsive
+  human input and versioned reverse/physics separately, preserving old replays.
+  Include the user's verified 15.73-second standard-rules lap in the current demo
+  checkpoint set with its original cadence; mixed demos are visual evidence only.
+- GitHub CLI authentication was authorized as `mmerino-xmartlabs` with
+  `GH_CONFIG_DIR=/private/tmp/harness-lab-gh-xmartlabs`; unset inherited
+  `GITHUB_TOKEN`/`GH_TOKEN` when using this task-specific config, and verify the
+  login before mutations. The directory is temporary and may need renewal later.
 - Treat racing as a professional benchmark: define metric units and denominators,
   record driving speed/outcomes separately from inference latency and wall time,
   and distinguish invalid-action rates from provider/infrastructure failures.

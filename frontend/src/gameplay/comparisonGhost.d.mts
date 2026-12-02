@@ -13,3 +13,5 @@ export function createComparisonGhost(replay:unknown,condition:ComparisonConditi
 
 export function chooseComparisonTarget(records:readonly {episode_id?:string;metrics?:Record<string,unknown>;result?:Record<string,unknown>;result_json?:Record<string,unknown>}[],manualId?:string):string;
 export function canFollowComparison(record:unknown,playableIds?:readonly string[],mode?:'live'|'replay'):boolean;
+
+export function comparisonRecordingCondition(replay:unknown,condition:ComparisonCondition,mixed?:boolean):ComparisonCondition;

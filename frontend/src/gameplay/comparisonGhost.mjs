@@ -63,3 +63,11 @@ export function canFollowComparison(record,playableIds=[],mode='live') {
  const state=record?.live_state?.state??record?.live_state;
  return !!state&&['x','z','heading'].every(key=>typeof state[key]==='number'&&Number.isFinite(state[key]));
 }
+
+/** Only the bundled visual demo opts into independent recorded rule conditions. */
+export function comparisonRecordingCondition(replay,condition,mixed=false) {
+ if(!mixed)return condition;
+ return {environment_id:replay?.environment_id,environment_version:replay?.environment_version,
+  engine_sha256:replay?.environment_provenance?.engine_sha256,seed:replay?.config?.seed,
+  tick_rate:replay?.config?.tick_rate,ticks_per_action:replay?.config?.ticks_per_action,max_ticks:replay?.config?.max_ticks};
+}
