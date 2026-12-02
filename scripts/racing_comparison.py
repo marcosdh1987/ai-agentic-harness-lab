@@ -252,7 +252,7 @@ def main():
         for entry in document["competitors"]:
             if entry["state"] == "finalized":
                 continue
-            if entry["state"] not in ("waiting",):
+            if entry["state"] not in ("waiting", "blocked"):
                 raise RuntimeError(
                     "Interrupted attempt needs explicit journal recovery, not silent rerun"
                 )

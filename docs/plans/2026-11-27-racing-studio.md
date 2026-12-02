@@ -93,3 +93,23 @@ The deployment file is now standalone ordinary YAML, preserving the same five
 services, isolated data and ports without special YAML constructors, sibling
 mounts, personal auth mounts or Docker socket access. The release push will be a
 normal fast-forward after its first actual commit.
+
+## December 2 review follow-up
+
+Integrated main's healthtech cases while retaining the complete racing test
+suite, the graded-replay condition in the Docker verification stage, and the
+healthtech/case-language checks. Auth-blocked CLI entries can now resume without
+rerunning finalized attempts or silently recovering interrupted attempts.
+Benchmark human uploads reuse the standard strict control schema before opening
+the runtime; rejected uploads cannot create selectable recordings.
+
+Regression tests first reproduced both review findings. The final full
+`make ci FRONTEND_IN_DOCKER=1` passed: 4,091 Python tests, 5 skips, typing,
+security, skill sync and Docker frontend/runtime verification. Independent review
+found no actionable regressions. An isolated Docker API/worker/runtime/UI build
+verified scripted ghost playback, overview/follow cameras, driver selection,
+pause/restart, invalid-upload rejection without catalog changes, and a verified
+30-tick human partial that remains selectable. No model artifacts enter Git.
+
+The benchmark-to-studio bridge, racing classification fixes, broader provider
+portability and a distinct vision-only condition remain separate follow-ups.

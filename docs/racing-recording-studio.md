@@ -54,6 +54,16 @@ be loaded at a time. Codex subscription transport has a separate system wrapper;
 it is not claimed equivalent to a direct local-model provider. No API billing
 fallback or model download is performed.
 
+If the CLI reaches the Codex entry without `--codex-auth`, it leaves that entry
+`blocked`. Re-run with the same root and frozen conditions plus `--codex-auth`
+to complete it; finalized attempts are retained. Re-running without auth keeps
+it blocked. Interrupted `loading`/`running` attempts still require explicit
+journal recovery and are never silently retried.
+
+Human recording uploads use the same strict control schema as the standard
+driving page. Missing or unknown controls, booleans and out-of-range values are
+rejected before simulation or recording creation.
+
 Official trial `current.json` is retained separately from the studio's
 `selection.json`. Creating a comparison or examples never overwrites frozen model
 results. **Return to current benchmark** clears only the studio selection. Recorded outcomes, simulation times and inference latency remain

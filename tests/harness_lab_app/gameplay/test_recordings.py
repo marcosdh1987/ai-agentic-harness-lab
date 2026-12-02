@@ -2,8 +2,11 @@
 
 import json
 import shutil
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from harness_lab_app.gameplay.comparison import ComparisonStore
 from harness_lab_app.gameplay.contracts import EpisodeConfig
@@ -14,6 +17,39 @@ from harness_lab_app.gameplay.runner import run_episode
 pytestmark = pytest.mark.skipif(
     not shutil.which("node"), reason="Node required; Docker E2E covers production path"
 )
+
+
+def test_benchmark_human_upload_preserves_exact_short_trace(tmp_path, monkeypatch):
+    from harness_lab_app.gameplay import recordings
+    from harness_lab_app.gameplay.comparison import BenchmarkEnvironment
+
+    store = ComparisonStore(tmp_path)
+    monkeypatch.setattr(recordings, "ComparisonStore", lambda: store)
+    monkeypatch.setattr(
+        recordings, "BenchmarkEnvironment", lambda: BenchmarkEnvironment(runtime_url="")
+    )
+    monkeypatch.setattr(
+        recordings,
+        "get_settings",
+        lambda: SimpleNamespace(data_runs_dir=tmp_path / "other-runs"),
+    )
+    actions = [
+        {"throttle": 1.0, "brake": 0.0, "steer": 0.25, "reset": 0.0},
+        {"throttle": 0.5, "brake": 0.0, "steer": -0.25, "reset": 0.0},
+    ]
+    app = FastAPI()
+    app.include_router(recordings.router)
+    response = TestClient(app).post(
+        "/api/gameplay/racing/comparisons/human", json={"actions": actions}
+    )
+    assert response.status_code == 201
+    replay = store.replay(response.json()["episode_id"])
+    assert [frame.action.controls for frame in replay.frames if frame.action] == actions
+    assert replay.result.status == "cancelled"
+    assert replay.result.simulation_ticks == 60
+    assert [item["episode_id"] for item in recordings.catalog(store)] == [
+        replay.config.episode_id
+    ]
 
 
 def record(store, digit, role, seed=7):

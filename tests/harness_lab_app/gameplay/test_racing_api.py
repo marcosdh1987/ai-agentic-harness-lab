@@ -1,9 +1,41 @@
 """HTTP shape, session gate and untrusted human controls for fixed gameplay."""
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from harness_lab_app.gameplay.api import racing_router
+
+
+@pytest.mark.parametrize(
+    "controls",
+    [
+        {"throttle": 2.0, "brake": 0.0, "steer": 0.0, "reset": 0.0},
+        {"throttle": True, "brake": 0.0, "steer": 0.0, "reset": 0.0},
+        {"throttle": 1.0, "brake": 0.0, "steer": 0.0},
+        {"throttle": 1.0, "brake": 0.0, "steer": 0.0, "reset": 0.0, "boost": 1.0},
+    ],
+)
+def test_benchmark_human_rejects_invalid_controls_before_creating_episode(
+    tmp_path, monkeypatch, controls
+):
+    from harness_lab_app.gameplay import recordings
+    from harness_lab_app.gameplay.comparison import ComparisonStore
+
+    store = ComparisonStore(tmp_path)
+    monkeypatch.setattr(recordings, "ComparisonStore", lambda: store)
+
+    def no_simulation():
+        pytest.fail("Invalid controls must be rejected before opening the runtime")
+
+    monkeypatch.setattr(recordings, "BenchmarkEnvironment", no_simulation)
+    app = FastAPI()
+    app.include_router(recordings.router)
+    response = TestClient(app).post(
+        "/api/gameplay/racing/comparisons/human", json={"actions": [controls]}
+    )
+    assert response.status_code == 422
+    assert not list(tmp_path.rglob("replay.json"))
 
 
 def test_human_wire_refuses_claimed_scores_unknown_controls_and_nonfinite_values():

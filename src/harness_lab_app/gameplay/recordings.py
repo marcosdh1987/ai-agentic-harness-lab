@@ -13,6 +13,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from harness_lab_app.config import get_settings
+from harness_lab_app.gameplay.api import (
+    Controls,  # noqa: TC001 - Pydantic runtime schema
+)
 from harness_lab_app.gameplay.comparison import (
     CONDITION,
     BenchmarkEnvironment,
@@ -214,7 +217,7 @@ def examples():
 class HumanRecording(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     seed: int = Field(default=7, ge=0, le=2**32 - 1)
-    actions: list[dict[str, float]] = Field(min_length=1, max_length=126)
+    actions: list[Controls] = Field(min_length=1, max_length=126)
 
 
 @router.post("/human", status_code=201)
@@ -227,7 +230,7 @@ def save_benchmark_human(data: HumanRecording):
         nonlocal index
         if index >= len(data.actions):
             raise EpisodeCancelled()
-        controls = data.actions[index]
+        controls = data.actions[index].model_dump()
         index += 1
         return PolicyReply(
             action_json=Action(
