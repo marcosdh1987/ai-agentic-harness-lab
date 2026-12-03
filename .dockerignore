@@ -36,3 +36,6 @@ semgrep-report.json
 # NOTE: `.env` is deliberately NOT excluded. See SECURITY.md, "Credentials and
 # the image boundary" — run containers need it to authenticate the harness
 # under test, and excluding it here breaks Claude Code inside the runner.
+
+# Capture runtime dependencies are installed from its frozen lockfile in Docker.
+capture-runtime/node_modules

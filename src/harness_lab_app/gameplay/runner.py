@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from harness_lab_app.gameplay.contracts import (
     Action,
+    DecisionFailure,
     EpisodeCancelled,
     Frame,
     Replay,
@@ -62,11 +63,15 @@ def run_episode(
     while not current.terminal and current.tick < config.max_ticks:
         started = clock()
         reply = None
+        failure_provenance = {}
         outcome: DecisionOutcome = "applied"
         try:
             reply = policy(
                 current.model_copy(deep=True), config.decision_timeout_seconds
             )
+        except DecisionFailure as exc:
+            outcome = exc.outcome
+            failure_provenance = exc.provenance
         except EpisodeCancelled:
             outcome = "cancelled"
         except TimeoutError:
@@ -98,7 +103,7 @@ def run_episode(
             latency_seconds=latency,
             outcome=outcome,
             response_text=reply.action_json if reply else None,
-            provenance=reply.provenance if reply else {},
+            provenance=reply.provenance if reply else failure_provenance,
         )
         frames.append(frame)
         recorder.append("frame", frame)

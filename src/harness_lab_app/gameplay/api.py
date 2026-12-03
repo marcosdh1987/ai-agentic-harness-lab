@@ -1,6 +1,6 @@
 """Fixed racing routes covered by the application's session middleware."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,6 +18,7 @@ class ModelRace(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seed: int = Field(default=7, ge=0, le=2**32 - 1)
     model: str = Field(min_length=1, max_length=200)
+    observation_mode: Literal["text", "vision"] = "text"
 
 
 class Controls(BaseModel):
@@ -60,10 +61,17 @@ def game_router(
     @router.post("/episodes", status_code=201)
     def launch(data: ModelRace, session: SessionDep):
         try:
-            return service_type(session).launch_model(data.seed, data.model)
+            return service_type(session).launch_model(
+                data.seed, data.model, data.observation_mode
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         except Exception as exc:
             raise HTTPException(
-                422, "Choose an installed, already loaded LM Studio model."
+                422,
+                "Vision needs an already loaded vision model and a healthy capture service."
+                if data.observation_mode == "vision"
+                else "Choose an installed, already loaded LM Studio model.",
             ) from exc
 
     def human(data: HumanRace, session: SessionDep):

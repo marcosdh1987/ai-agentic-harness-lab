@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from sqlmodel import select
 
@@ -45,6 +45,18 @@ def model_url() -> str:
 
         base = rewrite_localhost(base, get_settings().docker_host_alias)
     return base
+
+
+def vision_policy(policy: LMStudioPolicy, directory: Path):
+    """Construct and preflight an image-only policy without loading a model."""
+    from harness_lab_app.gameplay.vision import CaptureClient, VisionPolicy
+
+    url = setting("HARNESS_LAB_CAPTURE_URL")
+    if not url:
+        raise ValueError("Vision capture is not configured; start the capture service")
+    selected = VisionPolicy(policy, CaptureClient(url), directory)
+    selected.preflight()
+    return selected
 
 
 def enqueue_race(episode_id: str) -> None:
@@ -273,10 +285,27 @@ class RacingService:
             model=model,
         )
 
-    def launch_model(self, seed: int, model: str) -> GameplayEpisode:
+    def launch_model(
+        self,
+        seed: int,
+        model: str,
+        observation_mode: Literal["text", "vision"] = "text",
+    ) -> GameplayEpisode:
+        if observation_mode not in ("text", "vision"):
+            raise ValueError("Choose text or vision observations")
         policy = LMStudioPolicy.connect(model_url(), model)
         row = self._new(seed, "model", model)
-        row.policy_json = policy.provenance
+        selected = (
+            vision_policy(policy, self.runs_dir / row.episode_id / "gameplay")
+            if observation_mode == "vision"
+            else policy
+        )
+        row.policy_json = {
+            **selected.provenance,
+            "observation_mode": observation_mode,
+            "decision_budget_seconds": 60 if observation_mode == "vision" else 30,
+            "wall_budget_seconds": 600,
+        }
         self._save(row)
         try:
             enqueue_race(row.episode_id)
@@ -359,7 +388,9 @@ class RacingService:
             tick_rate=self.tick_rate,
             ticks_per_action=self.action_ticks,
             max_ticks=self.max_ticks,
-            decision_timeout_seconds=30.0,
+            decision_timeout_seconds=60.0
+            if row.policy_json.get("observation_mode") == "vision"
+            else 30.0,
         )
 
     def execute(self, episode_id: str) -> None:
@@ -373,7 +404,28 @@ class RacingService:
             policy = LMStudioPolicy.connect(model_url(), row.model)
             if policy.instance_id != row.policy_json.get("instance_id"):
                 raise RuntimeError("Model instance changed")
-            model_decide = self.countdown_policy(policy)
+            selected = (
+                vision_policy(policy, self.runs_dir / row.episode_id / "gameplay")
+                if row.policy_json.get("observation_mode") == "vision"
+                else policy
+            )
+            if row.policy_json.get("observation_mode") == "vision":
+                for key in (
+                    "renderer_sha256",
+                    "renderer_version",
+                    "browser_version",
+                    "graphics_backend",
+                    "width",
+                    "height",
+                    "camera",
+                    "hud",
+                    "frame_contract",
+                    "served_config",
+                    "model_facts",
+                ):
+                    if row.policy_json.get(key) != selected.provenance.get(key):
+                        raise RuntimeError("Vision configuration changed since launch")
+            model_decide = self.countdown_policy(selected)
 
             def decide(observation: Observation, timeout: float) -> PolicyReply:
                 self.session.refresh(row)
@@ -390,7 +442,10 @@ class RacingService:
                     self._config(row),
                     self.runs_dir / row.episode_id / "gameplay",
                     policy_provenance={
-                        **policy.provenance,
+                        **selected.provenance,
+                        "observation_mode": row.policy_json.get(
+                            "observation_mode", "text"
+                        ),
                         "countdown_controller": "fixed-noop",
                         "wall_budget_seconds": 600,
                     },
@@ -414,5 +469,9 @@ class RacingService:
         except Exception:
             self.session.refresh(row)
             row.state = "cancelled" if row.cancel_requested else "failed"
-            row.failure_reason = "Model episode failed; check its loaded instance, server and Node runtime."
+            row.failure_reason = (
+                "Vision episode failed; check the loaded model, capture service and frozen configuration."
+                if row.policy_json.get("observation_mode") == "vision"
+                else "Model episode failed; check its loaded instance, server and Node runtime."
+            )
         self._save(row)
