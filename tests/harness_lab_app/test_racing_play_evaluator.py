@@ -49,7 +49,12 @@ def _steady(count: int, gap_ms: int) -> list[int]:
         (120, 3, [], ("scripted", "events")),
         (120, None, _steady(120, 5000), ("played", "timing")),
         (120, None, _steady(120, 40), ("scripted", "timing")),
-        (120, None, _steady(4, 10) + _steady(116, 5000), ("played", "timing")),
+        (
+            120,
+            None,
+            _steady(4, 10) + [1030 + t for t in _steady(116, 5000)],
+            ("played", "timing"),
+        ),
         (120, None, [], ("scripted", "timing")),
         (0, None, [], ("unknown", "none")),
         (0, 0, [], ("unknown", "none")),
@@ -264,3 +269,33 @@ def test_load_racing_grade_reads_only_the_run_report(tmp_path) -> None:
     assert load_racing_grade(tmp_path) is None
     (tmp_path / "racing.json").write_text(json.dumps({"real": True}))
     assert load_racing_grade(tmp_path) == {"real": True}
+
+
+@pytest.mark.parametrize("event_calls", [None, 2])
+@pytest.mark.parametrize("times", [[0], [0, 5000, 10000], [5000, 0], [-5000, 0]])
+def test_incomplete_or_invalid_timing_cannot_claim_played(event_calls, times):
+    expected_source = "timing" if event_calls is None else "events"
+    assert play_mode(2, event_calls, times) == ("scripted", expected_source)
+
+
+def test_evaluator_rejects_partial_timing_evidence_without_tool_events():
+    context = EvaluationContext(
+        run_id="r", racing_grade=_grade(actions=32, calls=_steady(2, 5000))
+    )
+    scores = {
+        score.name: score for score in EVALUATORS["racing_play"].evaluate(context)
+    }
+    assert scores["racing_play_mode"].value == "scripted"
+    assert scores["racing_play_mode"].reason == "scripted · timing"
+    assert scores["racing_finish_seconds"].value == 15.5
+
+
+@pytest.mark.parametrize(
+    "times", [[False, 5000], [0, "5000"], [0, 5000.5], [0, float("inf")], 7]
+)
+def test_evaluator_does_not_coerce_malformed_stored_timing(times):
+    context = EvaluationContext(run_id="r", racing_grade=_grade(actions=2, calls=times))
+    scores = {
+        score.name: score for score in EVALUATORS["racing_play"].evaluate(context)
+    }
+    assert scores["racing_play_mode"].value == "scripted"

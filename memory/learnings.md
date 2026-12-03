@@ -3,6 +3,15 @@
 > Non-obvious facts discovered while working: gotchas, why-it-is-this-way, dead ends
 > to avoid. Append new entries at the top. One fact per entry.
 
+## 2026-12-03 — Benchmark pacing evidence must be complete
+
+- Racing and intake share `play_mode`. Both timing-only and event-backed labels
+  need one valid chronological timestamp per accepted action; a short paced
+  fragment cannot establish that the full episode was played. Preserve raw
+  timestamp types through evaluation: `int(t)` can disguise booleans, strings
+  and fractions, or crash on a JSON number overflowing to infinity. This remains
+  a conservative observation label, not proof of model reasoning or scripting.
+
 ## 2026-11-24 — A run stuck `pending` with a worker that "succeeded" means the WAL was deleted
 
 Symptom: the launch returns 201, the worker logs `execute_run ... succeeded in 0.8s`, and the run never leaves `pending`. A fresh process cannot find the run, the experiment or a machine saved minutes before, while the api still serves all three. Cause: a host process opened `data/app/harness_lab.db` (here `make check` through `test_prune_script` → `prune.main` → `init_db()`). SQLite deleted `-wal`/`-shm` on close, because locks do not cross the Docker Desktop mount. Every container kept writing to the unlinked files (`ls -l /proc/*/fd` shows `(deleted)`). `_execute_run_body` returns silently when `run is None`.
