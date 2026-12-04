@@ -131,6 +131,9 @@ def test_direct_policy_uses_loaded_instance_and_records_usage(tmp_path, server):
     assert provenance["prompt_tokens"] == 70
     assert provenance["completion_tokens"] == 30
     assert provenance["effective_temperature"] is None
+    assert provenance["observation_mode"] == "text"
+    assert provenance["model_call"] is True
+    assert provenance["inference_seconds"] >= 0
 
 
 @pytest.mark.integration
@@ -181,4 +184,10 @@ def test_http_timeout_is_persisted_without_advancing_game_time(tmp_path, server)
     assert replay.result.status == "timeout"
     assert replay.result.simulation_ticks == 0
     assert replay.result.metrics == {}
+    evidence = replay.frames[-1].provenance
+    assert evidence["observation_mode"] == "text"
+    assert evidence["model_call"] is True
+    assert evidence["inference_seconds"] > 0
+    assert evidence["failure_stage"] == "inference"
+    assert len(evidence["request_sha256"]) == 64
     assert (tmp_path / "episode" / "replay.json").exists()

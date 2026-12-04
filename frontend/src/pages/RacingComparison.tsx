@@ -7,6 +7,8 @@ import type {ComparisonCondition,ComparisonGhost} from '../gameplay/comparisonGh
 import type {RaceObservation} from '../gameplay/racing.mjs';
 import {createComparisonScene} from '../gameplay/comparisonScene';
 import './RacingComparison.css';
+import {RacingAnalysis} from './RacingAnalysis';
+import {RacingCohort} from './RacingCohort';
 
 type Numbers=Record<string,unknown>;
 type Competitor={label:string;model:string;episode_id?:string;state?:string;status?:string;metrics?:Numbers;live_state?:RaceObservation;result?:Numbers;result_json?:Numbers;failure_reason?:string;[key:string]:unknown};
@@ -39,6 +41,8 @@ function getLive(c:Competitor):RaceObservation|undefined{
 }
 
 export function RacingComparison(){
+ const [cohortSelection,setCohortSelection]=useState<{ids:string[];label:string;generation:number}|null>(null);
+ const [analysisEpisode,setAnalysisEpisode]=useState<string|null>(null);
  const [data,setData]=useState<Comparison|null>(null),[error,setError]=useState(''),[renderError,setRenderError]=useState('');
  const [sources,setSources]=useState<Record<string,Source>>({}),[loading,setLoading]=useState(false);
  const [reload,setReload]=useState(0);
@@ -151,6 +155,7 @@ export function RacingComparison(){
  const play=()=>{const end=Math.max(0,...Object.values(sourceRef.current).map(s=>s.ghost?.coverage??0));if(mode!=='replay'||clock.current>=end)restart();setMode('replay');modeRef.current='replay';playingRef.current=true;setPlaying(true);};
  const available=data?.competitors.filter(c=>c.episode_id&&sources[c.episode_id]?.ghost).length??0;
  const rate=data?.condition.tick_rate??60;
+ const cohortIds=selected.length?[...selected]:[...new Set(data?.competitors.flatMap(c=>c.episode_id?[c.episode_id]:[])??[])];
  return <div className="comparison-page">
   <header className="comparison-heading"><div><p className="comparison-kicker">{data?.mixed_recording_rules===true?'RACING / RECORDED DEMO':'RACING / DATA-ONLY BENCHMARK'}</p><h1>Compare recorded drivers.</h1><p>Select one to eight compatible human or AI recordings. Ghosts are independent replays, never live opponents.</p></div><Link to="/gameplay/racing">Drive the course yourself →</Link></header>
   <section className="comparison-picker" aria-labelledby="comparison-picker-title">
@@ -162,11 +167,14 @@ export function RacingComparison(){
     return <label key={id} className="comparison-recording"><input type="checkbox" checked={checked} disabled={studioBusy||(!checked&&(!compatible||selected.length>=8))} onChange={()=>setSelected(old=>checked?old.filter(value=>value!==id):[...old,id])}/><span><strong>{r.label||r.model||'Human driver'}</strong><small>{r.controller==='calibration'?'SCRIPTED calibration':r.controller==='human'?'Human recording':r.model||r.controller} · {r.status??r.state??'recorded'}</small><small>{r.environment_id} · seed {r.seed} · {r.ticks_per_action!=null&&r.tick_rate?`${(r.ticks_per_action/r.tick_rate).toFixed(2)}s/action`:'cadence unavailable'}{!compatible?' · different comparison conditions':''}</small><small>{id}</small></span></label>;
    })}</div>}
    <div className="comparison-controls"><button className="comparison-create" disabled={studioBusy||selected.length===0||selected.length>8} onClick={()=>void createSession()}>{studioBusy?'Creating…':`Compare ${selected.length} selected recording${selected.length===1?'':'s'}`}</button><button disabled={!selected.length||studioBusy} onClick={()=>setSelected([])}>Clear selection</button><span>{selected.length} / 8 selected</span>{data?.session_id&&<button disabled={studioBusy} onClick={()=>void returnToBenchmark()}>Return to current benchmark</button>}</div>
+   <div className="comparison-controls"><button disabled={cohortIds.length===0||cohortIds.length>16} onClick={()=>setCohortSelection(previous=>({ids:[...cohortIds],label:selected.length?'Selected saved recordings':'Current comparison recordings',generation:(previous?.generation??0)+1}))}>{selected.length?`Analyze ${cohortIds.length} selected recordings`:`Analyze current comparison (${cohortIds.length} recordings)`}</button><span>Read-only summary · condition and model/configuration groups · up to 16 recordings</span></div>
   </section>
+  {cohortSelection&&<RacingCohort key={cohortSelection.generation} episodeIds={cohortSelection.ids} selectionLabel={cohortSelection.label} onClose={()=>setCohortSelection(null)}/>}
   {error&&<p className="comparison-error" role="alert">{error}</p>}
   {!data&&<p className="comparison-empty">Waiting for a benchmark session. The comparison dashboard will update automatically.</p>}
   {data&&<>
    <div className="comparison-condition"><span>Seed {data.condition.seed}</span><span>{data.condition.tick_rate} Hz simulation</span>{data.mixed_recording_rules===true?<span>Per-recording input cadence, time limit and build</span>:<><span>{(data.condition.ticks_per_action/data.condition.tick_rate).toFixed(2)}s per action</span><span>{(data.condition.max_ticks/data.condition.tick_rate).toFixed(0)}s total simulation limit</span><span>Build {String(data.condition.engine_sha256??'not frozen').slice(0,12)}</span></>}</div>
+   <p className="comparison-note">Visual ghost comparison. Matching playback rules does not establish benchmark comparability; inspect each attempt’s modality, condition fingerprint and missing facts before evaluating it.</p>
    {data.mixed_recording_rules===true&&<p className="comparison-note">Demo recordings use different input cadences; this is a visual comparison, not a matched-condition benchmark.</p>}
    <p className="comparison-note">{mode==='live'?(data.session_id?'SAVED FINAL STATES: these are selected recordings’ final persisted positions, not a live race. Play the recordings to compare them on one simulation clock.':'LIVE SNAPSHOTS: each model’s most recently persisted state, not a synchronized race. Simulation freezes during inference; wall time and inference latency are measured separately.'):'RECORDED COMPARISON: every car advances from its own original controls on this shared simulation clock. A partial attempt freezes at its final recorded state. Numbered colors identify drivers even where cars overlap.'}</p>
    <div className="comparison-controls" aria-label="Replay and camera controls">
@@ -197,6 +205,7 @@ export function RacingComparison(){
      {source?.error&&<p className="comparison-error">Replay unavailable: {source.error}</p>}
      {c.failure_reason&&<p>{c.failure_reason}</p>}
      {c.episode_id&&<small>{c.episode_id}</small>}
+     {c.episode_id&&!['waiting','running','pending','queued','loading','blocked'].includes(c.state??c.status??'')&&<button onClick={()=>setAnalysisEpisode(c.episode_id!)}>Inspect metrics</button>}
     </article>;
    })}</div>
    <h2>Driving outcomes</h2><p>{data.mixed_recording_rules===true?'Demo outcomes use each recording’s own rules.':'Finishers are compared by valid lap time.'} Unfinished driving progress is a DNF snapshot; provider errors and interruptions remain explicit.</p>
@@ -204,5 +213,6 @@ export function RacingComparison(){
    <h2>Inference and validity</h2><p>Game time excludes waiting for providers. Missing values are unavailable, not zero. No hidden source inspection or live model control is used to draw ghosts.</p>
    <div className="comparison-tables"><table className="comparison-table"><thead><tr><th>Driver</th><th>Valid / invalid actions</th><th>Decision median / p95</th><th>Inference / wall time</th><th>Requests / tokens in / out</th><th>Provenance / live state</th></tr></thead><tbody>{data.competitors.map((c,i)=><tr key={`${i}-${c.model}`}><td>{i+1}. {c.label||c.model}</td><td>{number(metric(c,'valid_actions'),0)} / {number(metric(c,'invalid_actions'),0)}</td><td>{number(metric(c,'latency_p50_seconds','decision_latency_p50_seconds'))}s / {number(metric(c,'latency_p95_seconds','decision_latency_p95_seconds'))}s</td><td>{number(metric(c,'inference_seconds'))}s / {number(metric(c,'wall_seconds','wall_time_seconds'))}s</td><td>{number(metric(c,'request_count','requests'),0)} / {number(metric(c,'input_tokens','prompt_tokens'),0)} / {number(metric(c,'output_tokens','completion_tokens'),0)}</td><td><details><summary>Inspect recorded facts</summary><pre style={{whiteSpace:'pre-wrap',maxWidth:430,fontSize:'.7rem'}}>{JSON.stringify(c,null,2)}</pre></details></td></tr>)}</tbody></table></div>
   </>}
+  {analysisEpisode&&<RacingAnalysis key={analysisEpisode} baseEndpoint="/api/gameplay/racing/comparisons/episodes" episodeId={analysisEpisode} onClose={()=>setAnalysisEpisode(null)}/>}
  </div>;
 }

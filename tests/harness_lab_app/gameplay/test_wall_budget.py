@@ -11,6 +11,7 @@ from harness_lab_app.gameplay.contracts import (
     PolicyReply,
 )
 from harness_lab_app.gameplay.fixture import LineWorld
+from harness_lab_app.gameplay.racing_service import RacingService
 from harness_lab_app.gameplay.replay import verify_replay
 from harness_lab_app.gameplay.runner import run_episode
 
@@ -158,7 +159,7 @@ def test_service_wall_stop_is_failed_with_partial_metrics(
             now = 590.0 if expires_during_call else 600.0
             return events
 
-    class Service(module.RacingService):
+    class Service(RacingService):
         environment_type = Environment
         tick_rate = 10
         action_ticks = 2

@@ -167,6 +167,80 @@ def policy_for(url, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "invalid", [float("nan"), float("inf"), True, "10", {"nested": float("nan")}, [1]]
+)
+def test_vision_optional_provider_facts_cannot_prevent_finalization(
+    tmp_path, monkeypatch, invalid
+):
+    from harness_lab_app.gameplay import vision
+    from harness_lab_app.gameplay.contracts import EpisodeConfig
+    from harness_lab_app.gameplay.fixture import LineWorld
+    from harness_lab_app.gameplay.lmstudio import LMStudioPolicy
+    from harness_lab_app.gameplay.runner import run_episode
+    from harness_lab_app.local_tuning.servers import LMStudioServer
+
+    directory = tmp_path / "episode"
+    text = LMStudioPolicy(LMStudioServer("http://unused"), "frozen", "loaded", {}, {})
+    policy = vision.VisionPolicy(text, vision.CaptureClient("http://unused"), directory)
+    monkeypatch.setattr(policy, "_check_model_identity", lambda _timeout: None)
+
+    def capture(observation, timeout):
+        return vision.CapturedFrame(
+            b"fake frame; capture transport tested separately",
+            {
+                "tick": observation.tick,
+                "observation_id": observation.observation_id,
+                "frame_sha256": "b" * 64,
+            },
+        )
+
+    monkeypatch.setattr(policy.capture_client, "capture", capture)
+
+    def request(url, timeout, body):
+        observation_id = body["response_format"]["json_schema"]["schema"]["properties"][
+            "observation_id"
+        ]["const"]
+        return {
+            "model": invalid,
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "observation_id": observation_id,
+                                "controls": {"move": 1.0},
+                            }
+                        )
+                    },
+                    "finish_reason": invalid,
+                }
+            ],
+            "usage": {
+                "prompt_tokens": invalid,
+                "completion_tokens": 4,
+                "completion_tokens_details": {"reasoning_tokens": 2},
+            },
+        }
+
+    monkeypatch.setattr(vision, "get_json", request)
+    replay = run_episode(
+        LineWorld(),
+        policy,
+        EpisodeConfig(episode_id="vision-safe-facts", seed=7),
+        directory,
+    )
+    assert replay.result.status == "completed"
+    assert (directory / "replay.json").is_file()
+    json.dumps(replay.model_dump(mode="json"), allow_nan=False)
+    facts = replay.frames[0].provenance
+    assert facts["prompt_tokens"] is None
+    assert facts["completion_tokens"] == 4
+    assert facts["reasoning_tokens"] == 2
+    assert facts["frame_path"]
+    assert (directory / facts["frame_path"]).is_file()
+
+
+@pytest.mark.parametrize(
     "field,value",
     [
         ("instance_id", "replacement"),

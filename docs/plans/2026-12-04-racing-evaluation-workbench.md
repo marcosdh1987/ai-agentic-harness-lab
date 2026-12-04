@@ -48,3 +48,12 @@ has its own outcome and keeps a labeled partial snapshot. No automatic provider
 retry/fallback, model load, paid API use, or matching of incompatible conditions.
 Do not expand into physics calibration, reverse, graded vision harness adapters,
 statistical model rankings or the next game without a separate bounded design.
+
+## Completed checkpoints
+
+Operational review fixes, replay analytics/evidence API, decision inspector and
+bounded descriptive cohort summaries are implemented and independently reviewed.
+New text HTTP timing and replay-linked worker/creation-to-worker timing close
+measurement gaps without changing physical scores. See the implementation guide
+for exact live validation and remaining memory-limited vision checks. Publication
+remains deferred; no GitHub credentials were renewed and nothing was pushed.

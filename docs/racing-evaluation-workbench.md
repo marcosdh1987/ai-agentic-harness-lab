@@ -36,15 +36,23 @@ canonical replay JSON for reproducible linkage. Original replay files are retain
 - Invalid-action rate is invalid model replies / model attempts. Provider errors,
   capture/identity failures, timeouts, cancellations and wall limits remain distinct.
   A zero denominator yields null, not zero percent.
-- Inference uses separately recorded provider timing when available. Legacy text
+- New text and vision adapters measure the HTTP provider call separately and
+  preserve timing/request hashes on safe failure records. Invalid optional usage
+  facts stay missing; nonfinite metadata cannot destroy a recording. Legacy text
   decisions use an explicitly labeled adapter-duration proxy. The inspector shows
   measured and proxy distributions separately; never compare them as equal clocks.
 - Capture and identity timings have separate sample counts. A phase that never ran
   is unavailable. Negative/nonfinite/non-numeric or impossible combined phase
   claims are excluded from measured phase statistics and counted as invalid timing
   records. Percentiles use median and nearest-rank p95.
-- Complete episode wall, queue, loading and unreported cost remain null. Summed
-  adapter time is labeled recorded decision time and is not full wall duration.
+- Optional `racing-execution.v1` evidence records monotonic worker acceptance
+  through replay finalization, including initial state save/setup/decisions and
+  excluding environment cleanup, sidecar writing and final DB commit. UTC episode
+  creation-to-worker delay includes API preflight after creation and broker
+  waiting; it is not isolated broker latency. Clock reversals are annotated.
+  Complete end-to-end wall time, loading and unreported cost remain null. Summed
+  adapter time is not worker duration. Missing/corrupt execution evidence does
+  not hide a valid replay; inconsistent evidence is visibly excluded.
 - Token totals are provider-reported nonnegative integers, accompanied by sample
   coverage. A missing sample is not a zero-token decision.
 - Speed means/maxima are applied-action endpoint samples in m/s, excluding
@@ -94,3 +102,42 @@ tests cover missing values, gaps, paging and nearest-rank percentiles.
 Run `make ci FRONTEND_IN_DOCKER=1`; host npm is not required. Live Docker/API,
 renderer restart and model verification results are recorded in the local handoff
 once complete. See the [implementation plan](plans/2026-12-04-racing-evaluation-workbench.md).
+
+## Descriptive selected-recording groups
+
+POST `/api/gameplay/racing/comparisons/analysis` with `episode_ids` selects one to
+sixteen distinct finalized recordings. The aggregate replay read budget is 16 MiB;
+corrupt records consume that budget before validation. Unknown/corrupt sources
+remain explicit exclusions. Human/scripted controllers, incomplete conditions and
+unreported model configurations cannot join model groups.
+
+Groups share condition and reported treatment configuration (provider, requested
+model, served settings and model facts), excluding transient loaded-instance IDs.
+Cancellation, wall limits, provider/capture failures and invalid replies remain in
+the completion denominator. Conditional finish-time distributions retain sample
+coverage; measured inference and legacy proxy distributions remain separate.
+These are selected convenience recordings, not all launches or independent trial
+samples. No ranking, winner or automatic confidence interval is inferred. API JSON
+includes source hashes; the dashboard retains an explicit frozen selection.
+
+## Live validation — 2026-12-04
+
+- Full local gate: 4,293 Python tests passed, 5 skipped; lint/types/security,
+  frontend, runtime/capture tests and skill sync passed.
+- A real Chromium kill caused capture restart count 0 → 1 and a healthy service.
+- Initial Gemma text and vision smokes each made five calls: four applied controls
+  plus one in-flight response discarded on cancellation. Vision frame bytes
+  matched their recorded hash, and JSON/CSV were served through the API.
+- Final text smoke with precise timing: four Gemma calls (three applied, one
+  cancelled), 16.09s measured inference, 16.16s worker execution and 0.19s
+  creation-to-worker delay. Supplementary evidence matched the replay hash.
+- Qwen/Bonsai vision smokes were skipped when free memory fell below the test's
+  55% headroom threshold after Gemma unloaded. Their vision transport remains
+  unverified in this window. No model remains loaded.
+- Headless desktop/mobile inspection loaded archived images and selected groups
+  from real recordings: two modality groups, separate measured/proxy samples,
+  no JavaScript errors and no page overflow at 390px. Screenshots/data remain
+  ignored local artifacts. These bounded smokes are not completed-lap results.
+
+Human calibration/reverse, graded-harness vision, hardware-controlled repetitions
+and the second game remain separate follow-ups.

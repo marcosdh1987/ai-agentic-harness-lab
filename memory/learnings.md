@@ -3,6 +3,18 @@
 > Non-obvious facts discovered while working: gotchas, why-it-is-this-way, dead ends
 > to avoid. Append new entries at the top. One fact per entry.
 
+## 2026-12-04 — Preserve measurement evidence across operational failures
+
+- A worker wall limit is an operational stop, not a provider failure. Explicit
+  pre-call stops are not provider attempts; an in-flight timeout at that boundary
+  still counts. Missing phases are null, not measured zero-duration samples.
+- Corrupt selection artifacts must consume the shared read budget before parsing.
+  Otherwise repeated rejected files bypass aggregate memory/I/O limits.
+- Optional provider metadata needs validation before it enters failure provenance;
+  copying NaN into both a rejected reply and its failure defeats finalization.
+- Container health checks do not restart a live unhealthy process. Fatal browser
+  errors must exit after bounded cleanup to activate the restart policy.
+
 ## 2026-12-02 — Human input cadence and replay precision are benchmark conditions
 
 - Sampling a keyboard at a model's 0.5-second decision cadence misses short taps

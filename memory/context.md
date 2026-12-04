@@ -13,6 +13,10 @@
   more challenging game still awaits the user's requirements and is deferred.
   The prior window ended with Docker/LM Studio shut down; the user reopened both
   for this window. Continue one-model-at-a-time testing, excluding Qwen3.8.
+- Local implementation complete: reviewed wall/capture/intake fixes, versioned
+  metrics/decision/frame exports, accurate text HTTP timing, execution sidecars and
+  bounded failure-inclusive descriptive cohorts. Full gate and live Docker/UI
+  checks passed; Qwen/Bonsai image smokes skipped for memory headroom.
 - Plan: `docs/plans/2026-12-04-racing-evaluation-workbench.md`; contract and current
   validation: `docs/racing-evaluation-workbench.md`. Preserve v1 physics/checkpoints.
 
