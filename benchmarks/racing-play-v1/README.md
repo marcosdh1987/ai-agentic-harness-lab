@@ -23,8 +23,11 @@ Both are allowed. `racing_play_mode` is:
 - `scripted · events` — anything less: a loop or program drove steps, the call
   log is missing or incomplete, or the action log was rewritten after playing.
 - `played · timing` / `scripted · timing` — no tool events (OpenCode): five or more
-  steps in a row under a second apart is a program. A log with no recorded tool
-  calls at all was written without the tool, and is scripted.
+  steps in a row under a second apart is classified as scripted. Both sources
+  require exactly one nonnegative integer timestamp per accepted action, in
+  chronological order, before claiming played. Missing, extra or backwards
+  timing evidence is conservatively classified as scripted. Malformed timestamp
+  records are ignored rather than coerced into valid evidence.
 - `unknown · none` — no valid episode to label.
 
 The engine is readable in the workspace. An agent that simulates ahead with it but

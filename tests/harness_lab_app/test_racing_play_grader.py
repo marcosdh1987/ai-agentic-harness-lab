@@ -282,3 +282,26 @@ def test_replay_crash_is_inconclusive(tmp_path: Path, monkeypatch, capsys) -> No
         lambda *_a, **_k: subprocess.CompletedProcess([], 1, "", "SyntaxError"),
     )
     assert check("episode_valid", ws) == 127
+
+
+def test_call_log_ignores_malformed_timestamps_without_coercing(tmp_path: Path):
+    path = tmp_path / "calls.jsonl"
+    path.write_text(
+        "\n".join(
+            [
+                '{"t":0}',
+                '{"t":5000}',
+                '{"t":true}',
+                '{"t":-1}',
+                '{"t":"10000"}',
+                '{"t":1.5}',
+                '{"t":1e9999}',
+                "null",
+                "[]",
+                '{"other":1}',
+                "{",
+            ]
+        )
+        + "\n"
+    )
+    assert grade._read_calls(path) == [0, 5000]

@@ -545,7 +545,9 @@ class RacingPlayEvaluator:
             return []
         actions = int(grade.get("actions") or 0) if grade.get("valid") else 0
         event_calls = count_race_step_calls(context.trajectory)
-        calls = [int(t) for t in grade.get("calls") or []]
+        calls = grade.get("calls")
+        if not isinstance(calls, list):
+            calls = []
         label, source = play_mode(actions, event_calls, calls)
         matches = (
             trajectory_matches_log(
@@ -626,7 +628,9 @@ class IntakePlayEvaluator:
         coverage = float(grade.get("coverage") or 0.0)
         actions = (asks + (1 if submitted else 0)) if valid else 0
         event_calls = count_patient_step_calls(context.trajectory)
-        calls = [int(t) for t in grade.get("calls") or []]
+        calls = grade.get("calls")
+        if not isinstance(calls, list):
+            calls = []
         label, source = play_mode(actions, event_calls, calls)
         matches = (
             actions_match_log(

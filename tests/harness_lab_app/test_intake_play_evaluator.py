@@ -356,3 +356,21 @@ def test_a_submit_after_a_long_heredoc_form_is_a_recorded_call() -> None:
     assert "command" not in trajectory["steps"][-1]
     assert len(trajectory["steps"][-1]["input"]) == 400
     assert _mode(trajectory, _grade(calls=_steady(22, 5000))) == "played"
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        [0, 5000],
+        list(reversed(_steady(22, 5000))),
+        [0] + [str(t) for t in _steady(21, 5000)],
+        [0, float("inf")],
+        7,
+    ],
+)
+def test_intake_evaluator_rejects_incomplete_or_malformed_timing(times):
+    context = EvaluationContext(run_id="r", intake_grade=_grade(calls=times))
+    scores = {
+        score.name: score for score in EVALUATORS["intake_play"].evaluate(context)
+    }
+    assert scores["intake_play_mode"].value == "scripted"
