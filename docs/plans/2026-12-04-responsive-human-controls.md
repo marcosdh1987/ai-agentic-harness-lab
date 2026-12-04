@@ -41,3 +41,12 @@ Sources retrieved 2026-12-04:
 5. Run meaningful Node/Python regressions, independent review, full Docker quality
    gate and real headless keyboard/save/replay smoke. Offer user final playtest,
    then finish PR/merge under existing authorization. No model loading needed.
+
+## Final user validation and replacement
+
+The operator confirmed the controls are playable and saved a 15.25-second lap
+with all twelve gates and no impacts/recoveries. They explicitly authorized
+replacing the human checkpoint, then committing, pushing and merging PR79.
+The new real trace retains responsive cadence and frozen provenance; the four
+model/scripted references are unchanged. Pack bounds become 256 KiB compressed
+and remain 3 MiB expanded, with full deterministic verification.

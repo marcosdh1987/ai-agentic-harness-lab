@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from harness_lab_app.gameplay.comparison import ComparisonStore
     from harness_lab_app.gameplay.contracts import ControlBounds, Environment
 
-MAX_COMPRESSED = 128 * 1024
+MAX_COMPRESSED = 256 * 1024
 MAX_EXPANDED = 3 * 1024 * 1024
 
 
@@ -134,8 +134,22 @@ def _verified(source: bytes, engine: str, core_engine: str) -> tuple[Replay, ...
             ) not in (
                 ("tidal-ring-data-v1", "1", 7, 60, 30, 3780),
                 ("tidal-ring", "1", 7, 60, 12, 7200),
+                ("tidal-ring", "1", 7, 60, 1, 7200),
             ):
                 raise ValueError("Bundled recording condition mismatch")
+            if config.ticks_per_action == 1 and any(
+                replay.policy_provenance.get(key) != value
+                for key, value in {
+                    "controller": "human-recorded-controls",
+                    "input_profile": "responsive",
+                    "policy_version": "human-keyboard.v1",
+                    "steering_sensitivity": 3,
+                    "steering_gravity": 3,
+                    "steering_snap": True,
+                    "input_cadence_hz": 60,
+                }.items()
+            ):
+                raise ValueError("Bundled responsive recording provenance mismatch")
             expected_engine = (
                 engine if replay.environment_id == "tidal-ring-data-v1" else core_engine
             )

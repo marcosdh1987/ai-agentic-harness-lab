@@ -2,7 +2,7 @@
 
 The default manual profile now samples and records controls at the existing 60 Hz
 simulation tick, replacing coarse sampling for normal human play. This is an input
-adapter change: the v1 physics, reverse behavior, model cadences and five shipped
+adapter change: the v1 physics, reverse behavior, model cadences and four model/scripted
 reference recordings are unchanged. S/Space brakes; R recovers.
 
 ## Established controller pattern
@@ -48,10 +48,13 @@ their own 1- or 12-tick intervals; mixed human/ghost cadence is labeled visual-o
 Engine, seed, horizon and ordinary replay verification remain strict. Studio
 matched-condition selectors do not silently mix different control bandwidths.
 
-Do not replace the user's verified 15.73-second human checkpoint until the user
-has play-tested and explicitly supplied a replacement run. No new human reference
-is bundled by this PR. Automated/synthetic control traces are calibration evidence,
-not human performance.
+The user play-tested this controller, confirmed it is playable, and explicitly
+authorized replacing the old human reference with their newly saved lap:
+`race-7af1440961834867bf30`, 15.25 seconds, twelve gates, no impacts or recoveries.
+Only this real verified human trace replaces the old human entry. Four model/
+scripted entries remain unchanged. The complete pack is about 200 KiB compressed,
+with strict 256 KiB compressed / 3 MiB expanded bounds. Existing operator files and
+selections are never overwritten. Synthetic calibration traces are not bundled.
 
 ## Validation
 
@@ -63,7 +66,7 @@ checks reproduce callback-time skew and confirm its fix. Extended keyboard/
 save/watch smoke is limited by software-WebGL frames exceeding the intentional
 250 ms stall threshold; visual steering feel requires the final human playtest. Full gate: `make ci FRONTEND_IN_DOCKER=1`.
 
-The complete local CI gate passed: 4311 Python tests passed, 5 skipped, 88%
+The complete local CI gate passed: 4312 Python tests passed, 5 skipped, 88%
 coverage, plus frontend tests/build, lint, types, security and skill synchronization.
 A maximum-length synthetic 7200-action upload saved and fetched successfully
 (14.6 MB replay, approximately 3.4 seconds on the local Docker runtime).
@@ -72,3 +75,7 @@ The full gate exposed an existing process-group timeout fixture that could spend
 its 300 ms budget starting Python before recording its child PID. Its fake
 executable now uses a POSIX shell; the production timeout and child-survival
 assertions remain unchanged.
+
+Final hands-on validation: the operator confirmed responsive steering is playable
+and saved the replacement lap. Bundle tests verify its finish time, cadence and
+frozen controller provenance, and reject missing responsive provenance.

@@ -9,12 +9,14 @@
   R recovers. API omitted input profile remains legacy standard for old clients.
 - Responsive recordings allow 7200 one-tick actions; legacy remains capped at
   600 twelve-tick actions. Mixed cadence ghosts are visual practice only.
-  Existing model conditions and five bundled checkpoints are preserved.
+  Existing model conditions and four model/scripted checkpoints are preserved.
 - Reset, keyboard edges and frame execution must use the same monotonic clock;
   rAF callback timestamps can predate a synchronous reset. Software WebGL in a
   restricted headless container can trigger the intentional 250 ms stall pause.
-- Do not replace the verified 15.73-second human checkpoint until the user
-  supplies a replacement after hands-on testing. Full design and references:
+- The user confirmed playable controls and explicitly authorized replacing the old
+  human demo with `race-7af1440961834867bf30`: 15.25 seconds, twelve gates, zero
+  impacts/recoveries. The bundle now includes that responsive 60 Hz trace. Full
+  design and references:
   `docs/responsive-human-controls.md`.
 
 ## Racing integration baseline — 2026-12-04
