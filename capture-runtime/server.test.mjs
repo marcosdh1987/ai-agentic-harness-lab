@@ -79,6 +79,7 @@ test('normal shutdown does not turn browser disconnect into fatal termination',a
  const s=await service(t,{closeCapture:async()=>{closed++;s.fail();},onFatal:code=>exits.push(code)});
  assert.equal(await s.close(),0);assert.equal(closed,1);assert.deepEqual(exits,[]);
 });
+
 test('fatal disconnect rejects an in-flight capture that later resolves',async t=>{
  let release,started;const pending=new Promise(resolve=>{release=resolve;}),begin=new Promise(resolve=>{started=resolve;});
  const s=await service(t,{capture:async()=>{started();await pending;return {png};},onFatal:()=>{}});

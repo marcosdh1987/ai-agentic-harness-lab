@@ -1,5 +1,31 @@
 # Current context
 
+## Racing integration baseline — 2026-12-04
+
+- The user authorized fixing all Marcos review comments and merging PR76 → PR77
+  → PR78 in order. PR76 and PR77 merged after their original branches received
+  the fixes, full local/GitHub gates passed, and review notes were answered.
+- PR76 includes explicit partial wall-budget outcomes, bounded capture recovery
+  and an additional in-flight disconnect guard. PR77 includes strict intake
+  timestamp parsing before grading. Both PR76 threads are resolved.
+- PR78 integrates their merged main and retains the complete text/vision metrics,
+  evidence, execution and cohort dashboard. Its final integration was independently
+  reviewed and passes 354 focused tests. This baseline lands through PR78; fetch
+  current GitHub merge/check state before subsequent work.
+- There is no existing `dev` branch. Use `main` as the integration/development
+  baseline, keep it synchronized with `origin/main`, and preserve personal notes.
+  Reviewed history is retained through merge commits; no force-rebase was needed.
+- GitHub work uses verified `mmerino-xmartlabs` through `github-xmartlabs` and the
+  task-specific gh configuration. Never fall back to the Sephora token. The user
+  explicitly authorized this merge sequence; no prior local-only restriction
+  remains for this work. Continue CLI/API-first operation.
+- No physics/cadence/default-checkpoint changes were made. Human calibration,
+  graded-harness vision and controlled repetitions remain separate follow-ups.
+  Qwen/Bonsai live vision remains unverified; the second, harder game awaits the
+  user's requirements. Keep one model loaded at a time and exclude Qwen3.8.
+- Current operating contract: `docs/racing-evaluation-workbench.md`.
+  Review integration: `docs/plans/2026-12-04-racing-review-integration.md`.
+
 ## Project
 
 AI SDLC Lab — a benchmarking harness for AI-assisted development.

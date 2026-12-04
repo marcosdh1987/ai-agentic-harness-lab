@@ -60,7 +60,7 @@ def summarize(
     def phase_seconds(frame: Frame, name: str, fallback: float) -> float:
         value = frame.provenance.get(name)
         if (
-            frame.provenance.get("observation_mode") == "vision"
+            frame.provenance.get("observation_mode") in ("vision", "text")
             and isinstance(value, (int, float))
             and not isinstance(value, bool)
             and math.isfinite(value)

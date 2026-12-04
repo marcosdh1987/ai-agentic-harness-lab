@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import urllib.error
+import hashlib
+import json
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from harness_lab_app.direct_hosts import DirectHostUnreachable, get_json, host_root
-from harness_lab_app.gameplay.contracts import PolicyReply
+from harness_lab_app.direct_hosts import get_json, host_root
+from harness_lab_app.gameplay.contracts import DecisionFailure, PolicyReply
+from harness_lab_app.gameplay.provider_facts import completion_evidence
 from harness_lab_app.lmstudio_direct import bare_model_id
 from harness_lab_app.local_tuning.servers import LMStudioServer
 
@@ -64,6 +67,7 @@ class LMStudioPolicy:
             "response_format": "json_schema",
             "policy_version": "structured-action.v2",
             "max_output_tokens": 512,
+            "observation_mode": "text",
         }
 
     def __call__(self, observation: Observation, timeout: float) -> PolicyReply:
@@ -100,47 +104,48 @@ class LMStudioPolicy:
             "during inference. Return only the requested JSON action, no explanation.\n"
             "OBSERVATION\n" + observation.model_dump_json()
         )
-        try:
-            payload = get_json(
-                f"{self.server.base_url}/v1/chat/completions",
-                timeout,
-                {
-                    "model": self.instance_id,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 512,
-                    "temperature": 0,
-                    "reasoning_effort": "none",
-                    "stream": False,
-                    "response_format": {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": "game_action",
-                            "strict": True,
-                            "schema": schema,
-                        },
-                    },
+        request_body = {
+            "model": self.instance_id,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 512,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": False,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "game_action",
+                    "strict": True,
+                    "schema": schema,
                 },
-            )
-        except (TimeoutError, urllib.error.URLError) as exc:
-            if isinstance(exc, TimeoutError) or isinstance(
-                getattr(exc, "reason", None), TimeoutError
-            ):
-                raise TimeoutError("LM Studio decision timed out") from exc
-            raise DirectHostUnreachable("LM Studio completion unavailable") from exc
-        if payload.get("error") or not payload.get("choices"):
-            raise RuntimeError("LM Studio completion failed")
-        choice = payload["choices"][0]
-        content = choice.get("message", {}).get("content") or ""
-        usage = payload.get("usage") or {}
-        details = usage.get("completion_tokens_details") or {}
-        return PolicyReply(
-            action_json=content,
-            provenance={
-                **self.provenance,
-                "prompt_tokens": usage.get("prompt_tokens"),
-                "completion_tokens": usage.get("completion_tokens"),
-                "reasoning_tokens": details.get("reasoning_tokens"),
-                "finish_reason": choice.get("finish_reason"),
-                "response_model": payload.get("model"),
             },
-        )
+        }
+        provenance = {
+            **self.provenance,
+            "request_sha256": hashlib.sha256(
+                json.dumps(request_body, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest(),
+            "model_call": True,
+        }
+        try:
+            started = time.monotonic()
+            try:
+                payload = get_json(
+                    f"{self.server.base_url}/v1/chat/completions",
+                    timeout,
+                    request_body,
+                )
+            finally:
+                provenance["inference_seconds"] = max(0.0, time.monotonic() - started)
+            content, facts = completion_evidence(payload)
+            provenance.update(facts)
+            return PolicyReply(action_json=content, provenance=provenance)
+        except Exception as exc:
+            timed_out = isinstance(exc, TimeoutError) or isinstance(
+                getattr(exc, "reason", None), TimeoutError
+            )
+            raise DecisionFailure(
+                "LM Studio decision failed",
+                outcome="timeout" if timed_out else "provider_error",
+                provenance={**provenance, "failure_stage": "inference"},
+            ) from None

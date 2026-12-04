@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from harness_lab_app.direct_hosts import get_json
 from harness_lab_app.gameplay.contracts import DecisionFailure, PolicyReply
+from harness_lab_app.gameplay.provider_facts import completion_evidence
 from harness_lab_app.local_tuning.servers import LMStudioServer
 
 if TYPE_CHECKING:
@@ -400,21 +401,8 @@ class VisionPolicy:
                 )
             finally:
                 provenance["inference_seconds"] = time.monotonic() - inference_started
-            if response.get("error") or not response.get("choices"):
-                raise ValueError("Vision completion failed")
-            choice = response["choices"][0]
-            content = choice.get("message", {}).get("content")
-            if not isinstance(content, str):
-                raise ValueError("Vision completion has no action")
-            usage = response.get("usage") or {}
-            provenance.update(
-                {
-                    "prompt_tokens": usage.get("prompt_tokens"),
-                    "completion_tokens": usage.get("completion_tokens"),
-                    "finish_reason": choice.get("finish_reason"),
-                    "response_model": response.get("model"),
-                }
-            )
+            content, facts = completion_evidence(response)
+            provenance.update(facts)
             return PolicyReply(action_json=content, provenance=provenance)
         except Exception as exc:
             provenance["failure_stage"] = stage

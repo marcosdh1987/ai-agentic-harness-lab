@@ -18,6 +18,7 @@ from harness_lab_app.gameplay.contracts import (
     PolicyReply,
     Replay,
 )
+from harness_lab_app.gameplay.execution import write_execution
 from harness_lab_app.gameplay.lmstudio import LMStudioPolicy
 from harness_lab_app.gameplay.racing import (
     RacingEnvironment,
@@ -397,9 +398,11 @@ class RacingService:
         row = self.get(episode_id)
         if row.state != "pending":
             return
+        started = time.monotonic()
+        started_at = utc_now()
+        execution_warning = ""
         row.state = "running"
         self._save(row)
-        started = time.monotonic()
         try:
             policy = LMStudioPolicy.connect(model_url(), row.model)
             if policy.instance_id != row.policy_json.get("instance_id"):
@@ -449,6 +452,21 @@ class RacingService:
                         "wall_budget_seconds": 600,
                     },
                 )
+                execution_seconds = time.monotonic() - started
+                finished_at = utc_now()
+                directory = self.runs_dir / row.episode_id / "gameplay"
+                if (directory / "replay.json").is_file():
+                    try:
+                        write_execution(
+                            directory / "execution.json",
+                            replay,
+                            started_at=started_at,
+                            finished_at=finished_at,
+                            created_at=row.created_at,
+                            execution_seconds=execution_seconds,
+                        )
+                    except (OSError, ValueError):
+                        execution_warning = "Execution timing could not be saved."
             self.session.refresh(row)
             row.result_json = replay.result.model_dump(mode="json")
             row.state = (
@@ -472,5 +490,9 @@ class RacingService:
                 "Vision episode failed; check the loaded model, capture service and frozen configuration."
                 if row.policy_json.get("observation_mode") == "vision"
                 else "Model episode failed; check its loaded instance, server and Node runtime."
+            )
+        if execution_warning:
+            row.failure_reason = " ".join(
+                part for part in (row.failure_reason, execution_warning) if part
             )
         self._save(row)
