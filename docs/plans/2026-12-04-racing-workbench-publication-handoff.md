@@ -1,5 +1,12 @@
 # Local racing workbench publication handoff
 
+## Published
+
+The user renewed `mmerino-xmartlabs` authorization and approved publication.
+[PR78](https://github.com/xmartlabs/sdlc-ml-python-harness-lab/pull/78) is open,
+mergeable, and requests Marcos. The mandatory pre-push gate passed. PR76/77 are
+explicit dependencies; no prior PR was merged automatically.
+
 ## State
 
 Branch: `codex/racing-evaluation-workbench`.
@@ -17,12 +24,14 @@ cleanup; its backup is `data/tmp/racing-workbench/shutdown-handoff-stash.patch`.
 
 ## Publication boundary
 
-The user explicitly deferred pushing and PR creation until they return and renew
-GitHub authorization. The task-specific Xmartlabs gh login expired. Do not use the
+The initial local-only boundary was lifted when the user returned and renewed
+GitHub authorization. The task-specific Xmartlabs gh login was verified before
+pushing and creating PR78. Do not use the
 default Sephora token, browser PR editing, or set Git identity. Correct account:
 `mmerino-xmartlabs`; SSH alias: `github-xmartlabs`.
 
-After authorization, verify the login, refresh main and PR76/77 review/merge status.
+For subsequent publication work, verify the login and refresh main and PR76/77
+review/merge status.
 Both were approved but still open at the start of this window. If they remain open,
 make the dependency clear or wait for their merge; do not present their existing
 changes as a new independent PR. Reconcile any new upstream changes and run the

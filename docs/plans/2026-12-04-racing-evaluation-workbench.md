@@ -56,4 +56,5 @@ bounded descriptive cohort summaries are implemented and independently reviewed.
 New text HTTP timing and replay-linked worker/creation-to-worker timing close
 measurement gaps without changing physical scores. See the implementation guide
 for exact live validation and remaining memory-limited vision checks. Publication
-remains deferred; no GitHub credentials were renewed and nothing was pushed.
+was later authorized after renewed Xmartlabs CLI login; the branch is published
+as PR78, with PR76/77 dependencies stated explicitly.
