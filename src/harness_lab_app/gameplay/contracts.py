@@ -88,7 +88,12 @@ class DecisionFailure(Exception):
 
 
 DecisionOutcome = Literal[
-    "applied", "invalid_action", "timeout", "provider_error", "cancelled"
+    "applied",
+    "invalid_action",
+    "timeout",
+    "provider_error",
+    "cancelled",
+    "wall_budget_exhausted",
 ]
 
 
@@ -107,6 +112,7 @@ class EpisodeResult(WireModel):
     status: Literal[
         "completed",
         "budget_exhausted",
+        "wall_budget_exhausted",
         "invalid_action",
         "timeout",
         "provider_error",
@@ -121,6 +127,9 @@ class EpisodeResult(WireModel):
     latency_p50_seconds: float = Field(ge=0)
     latency_p95_seconds: float = Field(ge=0)
     metrics: dict[str, float]
+    metrics_scope: Literal["official", "partial"] = Field(
+        default="official", exclude_if=lambda value: value == "official"
+    )
 
 
 class ReplayHeader(WireModel):
