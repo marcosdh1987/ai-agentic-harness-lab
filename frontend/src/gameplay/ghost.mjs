@@ -9,13 +9,15 @@ function sameState(a,b) {
  return a===b;
 }
 export function createGhost(replay,engineHash,seed) {
- if(replay.environment_id!==TRACK.id||replay.environment_version!==TRACK.version||replay.environment_provenance?.engine_sha256!==engineHash||!engineHash||replay.config?.seed!==seed||replay.config.tick_rate!==TICK_RATE||replay.config.ticks_per_action!==ACTION_TICKS||replay.config.max_ticks!==7200)throw Error('Ghost requires the same engine build, track, seed and control cadence.');
- if(!Array.isArray(replay.frames)||replay.frames.length>601)throw Error('Invalid ghost recording.');
+ const cadence=replay.config?.ticks_per_action;
+ const responsive=cadence===1&&replay.policy_provenance?.input_profile==='responsive'&&replay.policy_provenance?.policy_version==='human-keyboard.v1'&&String(replay.policy_provenance?.controller??'').startsWith('human');
+ if(replay.environment_id!==TRACK.id||replay.environment_version!==TRACK.version||replay.environment_provenance?.engine_sha256!==engineHash||!engineHash||replay.config?.seed!==seed||replay.config.tick_rate!==TICK_RATE||(!responsive&&cadence!==ACTION_TICKS)||replay.config.max_ticks!==7200)throw Error('Ghost requires the same engine build, track, seed and a supported recorded input profile.');
+ if(!Array.isArray(replay.frames)||replay.frames.length>Math.ceil(7200/cadence)+1)throw Error('Invalid ghost recording.');
  const intervals=[];let check=createRace(seed),coverage=0;
  for(const frame of replay.frames){
   if(frame.action===null&&frame.ticks_advanced===0)continue;
-  if(!frame.action||frame.ticks_advanced!==ACTION_TICKS)throw Error('Incomplete or invalid ghost action interval.');
-  const controls=structuredClone(frame.action.controls);stepRace(check,controls,ACTION_TICKS);coverage+=ACTION_TICKS;
+  if(!frame.action||frame.ticks_advanced!==cadence||coverage+cadence>7200)throw Error('Incomplete or invalid ghost action interval.');
+  const controls=structuredClone(frame.action.controls);stepRace(check,controls,cadence);coverage+=cadence;
   if(!sameState(observeRace(check),frame.observation?.state))throw Error('Ghost state verification failed.');
   intervals.push(controls);
  }
@@ -23,7 +25,7 @@ export function createGhost(replay,engineHash,seed) {
  let state,cursor;
  const ghost={coverage,reset(){state=createRace(seed);cursor=0;},advanceTo(tick){
   if(!Number.isInteger(tick)||tick<cursor)throw Error('Restart the ghost before rewinding.');
-  while(cursor<Math.min(tick,coverage)){stepRace(state,intervals[Math.floor(cursor/ACTION_TICKS)],1);cursor++;}
+  while(cursor<Math.min(tick,coverage)){stepRace(state,intervals[Math.floor(cursor/cadence)],1);cursor++;}
  },get observation(){return observeRace(state);},get ended(){return cursor>=coverage;}};
  ghost.reset();return ghost;
 }

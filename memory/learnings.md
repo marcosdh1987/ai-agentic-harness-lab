@@ -3859,3 +3859,11 @@ through the repository bind; for an API-key harness it is now masked.
 - An opaque model instance ID can survive reload; compare served settings and
   model facts as well as the ID. Archive the rendered frame before inference so
   provider failures retain inspectable visual evidence.
+
+## 2026-12-04 — Human input clock and recording cadence
+
+- Use callback-execution `performance.now()` consistently for keyboard edges,
+  resets and fixed-step accumulation. Shared rAF timestamps may predate a reset.
+- Responsive human traces use one tick per action and can reach 14.6 MB at
+  7200 actions. Keep their cadence explicit; mixed-cadence ghosts are visual
+  comparisons, not matched benchmark evidence.

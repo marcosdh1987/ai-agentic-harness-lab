@@ -1,5 +1,22 @@
 # Current context
 
+## Responsive manual controls — 2026-12-04
+
+- Final contribution of this usage window: `codex/responsive-human-controls`.
+  The user authorized publication and merge, with hands-on testing at the end.
+- Default human input now uses the documented Unity 3/3/snap axis pattern at
+  60 Hz, version `human-keyboard.v1`, without changing v1 physics. S brakes;
+  R recovers. API omitted input profile remains legacy standard for old clients.
+- Responsive recordings allow 7200 one-tick actions; legacy remains capped at
+  600 twelve-tick actions. Mixed cadence ghosts are visual practice only.
+  Existing model conditions and five bundled checkpoints are preserved.
+- Reset, keyboard edges and frame execution must use the same monotonic clock;
+  rAF callback timestamps can predate a synchronous reset. Software WebGL in a
+  restricted headless container can trigger the intentional 250 ms stall pause.
+- Do not replace the verified 15.73-second human checkpoint until the user
+  supplies a replacement after hands-on testing. Full design and references:
+  `docs/responsive-human-controls.md`.
+
 ## Racing integration baseline — 2026-12-04
 
 - The user authorized fixing all Marcos review comments and merging PR76 → PR77
