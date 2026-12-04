@@ -3,7 +3,9 @@
 PR2 builds on the text episode instrument in PR1 (#59). It adds an original fixed
 arcade time trial, not another task asking an agent to generate game code. Existing
 `racing3d-v1`, chess and city creation tasks remain unchanged. Human-versus-model
-interactive ghost challenges are PR3; cooking and vision are later.
+interactive ghost challenges are described in the recording-studio guide. A direct
+image-only mode is documented in [the vision pilot](racing-vision-pilot.md); cooking
+and graded-case vision remain later work.
 
 ## Any model, as a lab case
 

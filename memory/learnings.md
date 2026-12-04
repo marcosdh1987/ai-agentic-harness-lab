@@ -12,6 +12,21 @@
   and fractions, or crash on a JSON number overflowing to infinity. This remains
   a conservative observation label, not proof of model reasoning or scripting.
 
+## 2026-12-02 — Human input cadence and replay precision are benchmark conditions
+
+- Sampling a keyboard at a model's 0.5-second decision cadence misses short taps
+  and holds captured steering too long. Capture human inputs independently,
+  preserve their applied cadence, and label unequal control bandwidth. A mixed
+  ghost demo is not a matched-condition experiment.
+- Identical scripted controllers overlap visually. The shipped 45 KB pack now
+  contains three distinct real-model partials, a SCRIPTED baseline and the user's
+  verified human lap; it is demonstration evidence, not a model ranking.
+- Docker and host Node can differ at about `1e-15` in trajectory floats, changing
+  observation hashes. Bundled-only verification checks real physics within fixed
+  float tolerance before retaining recorded precision; meaningful drift and engine
+  mismatches still fail. Ordinary replay verification remains strict.
+- Resume plan: `docs/plans/2026-12-02-racing-calibration-vision-and-measurement.md`.
+
 ## 2026-11-24 — A run stuck `pending` with a worker that "succeeded" means the WAL was deleted
 
 Symptom: the launch returns 201, the worker logs `execute_run ... succeeded in 0.8s`, and the run never leaves `pending`. A fresh process cannot find the run, the experiment or a machine saved minutes before, while the api still serves all three. Cause: a host process opened `data/app/harness_lab.db` (here `make check` through `test_prune_script` → `prune.main` → `init_db()`). SQLite deleted `-wal`/`-shm` on close, because locks do not cross the Docker Desktop mount. Every container kept writing to the unlinked files (`ls -l /proc/*/fd` shows `(deleted)`). `_execute_run_body` returns silently when `run is None`.
@@ -3818,3 +3833,15 @@ through the repository bind; for an API-key harness it is now masked.
   no JS errors. Review actual headless screenshots, not only process exit status.
 - Replays need the engine fingerprint as well as a human version string. A mismatch
   should fail closed rather than silently compare different rules (ADR-0100).
+
+## 2026-12-03 — Vision capture and deployment
+
+- A fixed trusted renderer fits a 512 MiB container with one CPU and a 256 MiB
+  temporary mount. Use 192 PIDs: a 128-PID limit can prevent healthcheck process
+  creation while Chromium is healthy. Do not share this service with arbitrary
+  browser/agent content.
+- Quote Compose flow-list tmpfs values containing commas. An unquoted
+  `/tmp:rw,nosuid,size=256m` becomes three mounts and Docker rejects `nosuid`.
+- An opaque model instance ID can survive reload; compare served settings and
+  model facts as well as the ID. Archive the rendered frame before inference so
+  provider failures retain inspectable visual evidence.

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from harness_lab_app.gameplay.contracts import (
     Action,
+    DecisionFailure,
     EpisodeCancelled,
     Frame,
     Replay,
@@ -38,11 +39,15 @@ def run_episode(
     *,
     clock: Callable[[], float] = time.monotonic,
     policy_provenance: dict[str, JsonValue] | None = None,
+    wall_deadline: float | None = None,
+    cancellation_requested: Callable[[], bool] | None = None,
 ) -> Replay:
     """Abort invalid decisions; never silently repair, retry or advance time.
 
-    Provider/timeouts are inconclusive (no game metrics). Environment/storage
-    failures propagate, leaving the incremental journal for diagnosis.
+    Provider/timeouts are inconclusive (no game metrics). An absolute wall
+    deadline uses the supplied clock and retains a labeled partial result.
+    Cancellation takes precedence; late responses never advance the simulation.
+    Environment/storage failures leave the incremental journal for diagnosis.
     """
     recorder = Recorder(directory)
     env.reset(config.seed)
@@ -60,22 +65,44 @@ def run_episode(
     )
     frames: list[Frame] = []
     while not current.terminal and current.tick < config.max_ticks:
+        cancelled = cancellation_requested and cancellation_requested()
         started = clock()
         reply = None
+        failure_provenance: dict[str, JsonValue] = {}
         outcome: DecisionOutcome = "applied"
-        try:
-            reply = policy(
-                current.model_copy(deep=True), config.decision_timeout_seconds
-            )
-        except EpisodeCancelled:
+        if cancelled:
             outcome = "cancelled"
-        except TimeoutError:
-            outcome = "timeout"
-        except Exception:  # provider errors must not leak credentials into artifacts
-            outcome = "provider_error"
-        latency = max(0.0, clock() - started)
-        if latency > config.decision_timeout_seconds:
-            outcome = "timeout"
+        elif wall_deadline is not None and started >= wall_deadline:
+            outcome = "wall_budget_exhausted"
+        timeout = config.decision_timeout_seconds
+        if wall_deadline is not None:
+            timeout = min(timeout, wall_deadline - started)
+        if outcome != "applied":
+            latency = 0.0
+            failure_provenance = {"model_call": False}
+        else:
+            try:
+                reply = policy(current.model_copy(deep=True), timeout)
+            except DecisionFailure as exc:
+                outcome = exc.outcome
+                failure_provenance = exc.provenance
+            except EpisodeCancelled:
+                outcome = "cancelled"
+                failure_provenance = {"model_call": False}
+            except TimeoutError:
+                outcome = "timeout"
+            except Exception:  # never leak provider credentials into artifacts
+                outcome = "provider_error"
+            cancelled = cancellation_requested and cancellation_requested()
+            finished = clock()
+            latency = max(0.0, finished - started)
+            if cancelled:
+                outcome = "cancelled"
+            if outcome != "cancelled":
+                if wall_deadline is not None and finished >= wall_deadline:
+                    outcome = "wall_budget_exhausted"
+                elif latency > config.decision_timeout_seconds:
+                    outcome = "timeout"
         action = None
         events: list[str] = []
         ticks = 0
@@ -98,7 +125,7 @@ def run_episode(
             latency_seconds=latency,
             outcome=outcome,
             response_text=reply.action_json if reply else None,
-            provenance=reply.provenance if reply else {},
+            provenance=reply.provenance if reply else failure_provenance,
         )
         frames.append(frame)
         recorder.append("frame", frame)

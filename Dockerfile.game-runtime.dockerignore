@@ -22,3 +22,10 @@
 !benchmarks/racing-play-v1/starter/condition.mjs
 !benchmarks/racing-recordings-v1/
 !benchmarks/racing-recordings-v1/checkpoints.json.gz
+
+!frontend/capture.html
+!capture-runtime/
+!capture-runtime/server.mjs
+!capture-runtime/server.test.mjs
+!game-runtime/games.mjs
+!scripts/racing_benchmark_bridge.mjs
