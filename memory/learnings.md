@@ -15,6 +15,15 @@
 - Container health checks do not restart a live unhealthy process. Fatal browser
   errors must exit after bounded cleanup to activate the restart policy.
 
+## 2026-12-03 — Benchmark pacing evidence must be complete
+
+- Racing and intake share `play_mode`. Both timing-only and event-backed labels
+  need one valid chronological timestamp per accepted action; a short paced
+  fragment cannot establish that the full episode was played. Preserve raw
+  timestamp types through evaluation: `int(t)` can disguise booleans, strings
+  and fractions, or crash on a JSON number overflowing to infinity. This remains
+  a conservative observation label, not proof of model reasoning or scripting.
+
 ## 2026-12-02 — Human input cadence and replay precision are benchmark conditions
 
 - Sampling a keyboard at a model's 0.5-second decision cadence misses short taps
@@ -29,14 +38,6 @@
   float tolerance before retaining recorded precision; meaningful drift and engine
   mismatches still fail. Ordinary replay verification remains strict.
 - Resume plan: `docs/plans/2026-12-02-racing-calibration-vision-and-measurement.md`.
-## 2026-12-03 — Benchmark pacing evidence must be complete
-
-- Racing and intake share `play_mode`. Both timing-only and event-backed labels
-  need one valid chronological timestamp per accepted action; a short paced
-  fragment cannot establish that the full episode was played. Preserve raw
-  timestamp types through evaluation: `int(t)` can disguise booleans, strings
-  and fractions, or crash on a JSON number overflowing to infinity. This remains
-  a conservative observation label, not proof of model reasoning or scripting.
 
 ## 2026-11-24 — A run stuck `pending` with a worker that "succeeded" means the WAL was deleted
 

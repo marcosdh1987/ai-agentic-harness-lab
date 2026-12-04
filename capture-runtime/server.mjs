@@ -52,6 +52,7 @@ export function createFrameServer({capture,closeCapture=async()=>{},ready=()=>tr
    if(!valid(payload))return send(response,422,{detail:'Invalid frame request'});
    const started=performance.now();
    const output=await Promise.race([Promise.resolve().then(()=>capture(payload)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('capture timeout')),timeoutMs);})]);
+   if(failed||!ready())throw Error('Renderer failed during capture');
    const png=output?.png;
    if(!Buffer.isBuffer(png)||png.length<24||png.length>MAX_PNG||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||png.readUInt32BE(16)!==640||png.readUInt32BE(20)!==360)throw Error('Invalid captured PNG');
    return send(response,200,{observation_id:payload.observation_id,tick:payload.tick,image_base64:png.toString('base64'),frame_sha256:hash(png),renderer_version:RENDERER_VERSION,renderer_sha256:rendererHash,browser_version:typeof browserVersion==='function'?browserVersion():browserVersion,graphics_backend:output.graphicsBackend??'unavailable',width:640,height:360,camera:'follow',hud:false,capture_seconds:(performance.now()-started)/1000});

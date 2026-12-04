@@ -25,3 +25,11 @@ stored reports/scores are not rewritten; regrading/re-evaluation uses this rule.
 Validation: red regressions reproduced mislabeling and the infinite-number crash;
 98 focused racing grader/evaluator and shared intake evaluator tests pass. The full
 required gate is `make ci FRONTEND_IN_DOCKER=1`.
+
+## Intake reader follow-up
+
+The intake grader now uses the same strict timestamp filter as racing before
+writing its report. It ignores booleans, numeric strings, fractions, negative and
+nonfinite numbers, and malformed JSON shapes. This closes the reader-side coercion
+and overflow path that evaluator-only validation could not observe. Tests exercise
+the real grader reader and verify that valid timestamps survive unchanged.

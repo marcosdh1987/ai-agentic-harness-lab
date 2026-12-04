@@ -99,3 +99,17 @@ establish a working image transport, not model driving quality.
 The adapter uses the documented [LM Studio OpenAI-compatible interface](https://lmstudio.ai/docs/developer/openai-compat)
 and [native model inventory](https://lmstudio.ai/docs/developer/rest/list).
 The isolated renderer follows [Playwright's trusted-page container guidance](https://playwright.dev/docs/docker).
+
+## Review follow-ups
+
+Wall-budget exhaustion now has its own `wall_budget_exhausted` outcome and keeps
+partial progress labeled `metrics_scope=partial`. Remaining wall time caps each
+model decision; late responses never advance simulation, and cancellation wins.
+A stop before inference is not a provider attempt. Existing replays retain their
+original default serialization.
+
+Fatal capture failures and browser disconnections fail the current decision,
+release resources within a bounded allowance and exit nonzero. Docker can then
+restart the capture service for a new attempt. This does not retry failed model
+calls or switch observation modes. Regression tests cover deadline boundaries,
+partial replay verification, bounded shutdown and graceful/fatal shutdown races.
