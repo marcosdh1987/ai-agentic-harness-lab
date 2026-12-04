@@ -37,6 +37,14 @@ if TYPE_CHECKING:
 
 
 ZERO_CONTROLS = {"throttle": 0.0, "brake": 0.0, "steer": 0.0, "reset": 0.0}
+RESPONSIVE_POLICY = {
+    "input_profile": "responsive",
+    "policy_version": "human-keyboard.v1",
+    "steering_sensitivity": 3,
+    "steering_gravity": 3,
+    "steering_snap": True,
+    "input_cadence_hz": 60,
+}
 
 
 def model_url() -> str:
@@ -99,9 +107,12 @@ class RacingService:
         last = replay.frames[-1].observation if replay.frames else replay.initial
         return last.state.get("phase") != "finished"
 
-    def _validate_human_controls(self, controls: list[dict[str, float]]) -> None:
-        if not 1 <= len(controls) <= self.max_actions:
-            raise ValueError(f"Supply 1 to {self.max_actions} action intervals")
+    def _validate_human_controls(
+        self, controls: list[dict[str, float]], *, max_actions: int | None = None
+    ) -> None:
+        limit = self.max_actions if max_actions is None else max_actions
+        if not 1 <= len(controls) <= limit:
+            raise ValueError(f"Supply 1 to {limit} action intervals")
         bounds = self.environment_type.controls()
         for item in controls:
             if set(item) != set(bounds):
@@ -166,14 +177,17 @@ class RacingService:
             raise ValueError("Choose a recorded human, AI or scripted calibration run")
         replay = self.replay(episode_id)
         config = replay.config
-        if (
-            config.seed != seed
-            or (
-                config.tick_rate,
-                config.ticks_per_action,
-                config.max_ticks,
+        responsive = (
+            row.controller == "human"
+            and replay.policy_provenance.get("controller") == "human-recorded-controls"
+            and all(
+                replay.policy_provenance.get(key) == value
+                for key, value in RESPONSIVE_POLICY.items()
             )
-            != self._cadence()
+        )
+        cadence = (config.tick_rate, config.ticks_per_action, config.max_ticks)
+        if config.seed != seed or (
+            cadence != self._cadence() and not (responsive and cadence == (60, 1, 7200))
         ):
             raise ValueError("Ghost requires the same seed and control cadence")
         if not replay.environment_provenance.get("engine_sha256"):
@@ -331,18 +345,34 @@ class RacingService:
         seed: int,
         controls: list[dict[str, float]],
         ghost_episode_id: str | None = None,
+        *,
+        input_profile: Literal["standard", "responsive"] = "standard",
     ) -> GameplayEpisode:
-        self._validate_human_controls(controls)
+        if input_profile not in ("standard", "responsive"):
+            raise ValueError("Choose standard or responsive human input")
+        self._validate_human_controls(
+            controls,
+            max_actions=self.max_ticks if input_profile == "responsive" else None,
+        )
         ghost = (
             self.ghost_reference(ghost_episode_id, seed) if ghost_episode_id else None
         )
         row = self._new(seed, "human")
+        if input_profile == "responsive":
+            row.policy_json = dict(RESPONSIVE_POLICY)
         if ghost is not None:
+            ghost_ticks = ghost["recording"]["config"]["ticks_per_action"]
             row.policy_json = {
+                **row.policy_json,
                 "ghost_episode_id": ghost_episode_id,
                 "ghost_engine_sha256": ghost["recording"]["environment_provenance"][
                     "engine_sha256"
                 ],
+                "ghost_ticks_per_action": ghost_ticks,
+                "ghost_comparison_scope": "visual_only"
+                if ghost_ticks
+                != (1 if input_profile == "responsive" else self.action_ticks)
+                else "matched_condition",
             }
         self._save(row)
         index = 0
@@ -370,7 +400,8 @@ class RacingService:
                     policy_provenance={
                         **row.policy_json,
                         "controller": "human-recorded-controls",
-                        "input_cadence_hz": self.tick_rate / self.action_ticks,
+                        "input_cadence_hz": self.tick_rate
+                        / self._config(row).ticks_per_action,
                     },
                 )
             row.result_json = replay.result.model_dump(mode="json")
@@ -387,7 +418,10 @@ class RacingService:
             episode_id=row.episode_id,
             seed=row.seed,
             tick_rate=self.tick_rate,
-            ticks_per_action=self.action_ticks,
+            ticks_per_action=1
+            if row.controller == "human"
+            and row.policy_json.get("input_profile") == "responsive"
+            else self.action_ticks,
             max_ticks=self.max_ticks,
             decision_timeout_seconds=60.0
             if row.policy_json.get("observation_mode") == "vision"

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -150,17 +151,24 @@ def test_rejects_failed_or_missing_response(tmp_path, body, match):
 
 
 def test_timeout_terminates_process_group(tmp_path):
+    from harness_lab_app.gameplay.codex_policy import CodexGameplayPolicy
+
     child_pid = tmp_path / "child.pid"
     survived = tmp_path / "child-survived"
-    body = f"""import subprocess,sys,time
-from pathlib import Path
-child_code="import time;from pathlib import Path;time.sleep(0.8);Path("+repr({str(survived)!r})+").write_text('survived')"
-p=subprocess.Popen([sys.executable,'-c',child_code])
-Path({str(child_pid)!r}).write_text(str(p.pid))
-time.sleep(60)
-"""
+    # Keep interpreter startup out of the short process-group timeout budget.
+    script = tmp_path / "fake-codex"
+    script.write_text(f"""#!/bin/sh
+(sleep 0.8; printf survived > {shlex.quote(str(survived))}) &
+printf '%s' "$!" > {shlex.quote(str(child_pid))}
+sleep 60
+""")
+    script.chmod(0o700)
+    auth = tmp_path / "auth"
+    auth.mkdir()
+    (auth / "auth.json").write_text("{}")
+    adapter = CodexGameplayPolicy(auth_directory=auth, executable=str(script))
     with pytest.raises(TimeoutError, match="timed out"):
-        policy(tmp_path, body)(observation(), 0.3)
+        adapter(observation(), 0.3)
     assert int(child_pid.read_text()) > 0
     time.sleep(0.9)
     assert not survived.exists(), "The child must not survive its process group timeout"

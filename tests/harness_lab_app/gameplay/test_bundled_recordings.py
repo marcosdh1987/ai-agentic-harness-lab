@@ -36,8 +36,9 @@ def test_shipped_pack_contains_three_real_models_scripted_and_verified_human(
         if r.policy_provenance.get("controller") == "human-recorded-controls"
     )
     assert human.result.metrics["finished"] == 1
-    assert human.result.metrics["finish_time_seconds"] == pytest.approx(15.7333333333)
-    assert human.config.ticks_per_action == 12
+    assert human.result.metrics["finish_time_seconds"] == pytest.approx(15.25)
+    assert human.config.ticks_per_action == 1
+    assert human.policy_provenance["policy_version"] == "human-keyboard.v1"
     default = bundle.default_comparison(store)
     assert default is not None and default["mixed_recording_rules"] is True
     assert len(default["competitors"]) == 5
@@ -264,3 +265,24 @@ def test_bundled_verification_tolerates_only_float_roundoff(
         with pytest.raises(ValueError):
             bundle.ensure_bundled_recordings(store, source)
         assert not store.root.exists()
+
+
+def test_responsive_bundle_requires_frozen_human_provenance(tmp_path):
+    from harness_lab_app.gameplay import bundled_recordings as bundle
+
+    root = Path(__file__).resolve().parents[3]
+    document = json.loads(
+        gzip.decompress(
+            (root / "benchmarks/racing-recordings-v1/checkpoints.json.gz").read_bytes()
+        )
+    )
+    human = next(
+        item
+        for item in document["recordings"]
+        if item["config"]["ticks_per_action"] == 1
+    )
+    human["policy_provenance"].pop("policy_version")
+    source = tmp_path / "invalid.json.gz"
+    source.write_bytes(gzip.compress(json.dumps(document).encode()))
+    with pytest.raises(ValueError, match="provenance mismatch"):
+        bundle.ensure_bundled_recordings(ComparisonStore(tmp_path / "studio"), source)

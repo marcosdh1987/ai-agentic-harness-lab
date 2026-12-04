@@ -28,3 +28,11 @@ test('allows only floating JSON round-trip drift, not meaningful state changes',
  assert.doesNotThrow(()=>createGhost(r,'build',7));
  r.frames[20].observation.state.upcoming_turn+=.0001;assert.throws(()=>createGhost(r,'build',7));
 });
+test('replays a responsive human at its original one-tick cadence',()=>{
+ const state=createRace(7),frames=[];
+ for(let i=0;i<360;i++){const controls=baselineControls(state);stepRace(state,controls,1);frames.push({action:{controls},ticks_advanced:1,observation:{state:observeRace(state)}});}
+ const replay={environment_id:TRACK.id,environment_version:TRACK.version,environment_provenance:{engine_sha256:'build'},policy_provenance:{controller:'human-recorded-controls',input_profile:'responsive',policy_version:'human-keyboard.v1'},config:{seed:7,tick_rate:60,ticks_per_action:1,max_ticks:7200},frames};
+ const ghost=createGhost(replay,'build',7);ghost.advanceTo(250);assert.equal(ghost.observation.tick,250);ghost.advanceTo(360);assert.deepEqual(ghost.observation,observeRace(state));
+ const unknown=structuredClone(replay);unknown.policy_provenance.input_profile='other';assert.throws(()=>createGhost(unknown,'build',7));
+ const tooMany=structuredClone(replay);tooMany.frames.push(...Array(7201).fill(tooMany.frames[0]));assert.throws(()=>createGhost(tooMany,'build',7));
+});

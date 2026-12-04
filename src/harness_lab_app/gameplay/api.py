@@ -1,9 +1,9 @@
 """Fixed racing routes covered by the application's session middleware."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlmodel import Session
 
 from harness_lab_app.db import get_session
@@ -32,8 +32,15 @@ class Controls(BaseModel):
 class HumanRace(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seed: int = Field(default=7, ge=0, le=2**32 - 1)
-    actions: list[Controls] = Field(min_length=1, max_length=600)
+    input_profile: Literal["standard", "responsive"] = "standard"
+    actions: list[Controls] = Field(min_length=1, max_length=7200)
     ghost_episode_id: str | None = Field(default=None, pattern=r"^race-[0-9a-f]{20}$")
+
+    @model_validator(mode="after")
+    def profile_action_limit(self) -> Self:
+        if self.input_profile == "standard" and len(self.actions) > 600:
+            raise ValueError("Standard input requires 1 to 600 action intervals")
+        return self
 
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -77,7 +84,10 @@ def game_router(
     def human(data: HumanRace, session: SessionDep):
         try:
             return service_type(session).save_human(
-                data.seed, [a.model_dump() for a in data.actions], data.ghost_episode_id
+                data.seed,
+                [a.model_dump() for a in data.actions],
+                data.ghost_episode_id,
+                input_profile=data.input_profile,
             )
         except (ValueError, LookupError) as exc:
             raise HTTPException(422, str(exc)) from exc
