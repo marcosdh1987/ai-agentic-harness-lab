@@ -66,9 +66,13 @@ def _read_calls(path: Path) -> list[int]:
     for line in path.read_text(errors="replace").splitlines():
         try:
             record = json.loads(line)
-            calls.append(int(record["t"]))
-        except (ValueError, TypeError, KeyError):
+        except ValueError:
             continue
+        timestamp = record.get("t") if isinstance(record, dict) else None
+        # The tool writes nonnegative integer milliseconds. Do not turn malformed
+        # values into apparently valid evidence (or crash on an infinite float).
+        if type(timestamp) is int and timestamp >= 0:
+            calls.append(timestamp)
     return calls
 
 

@@ -113,19 +113,20 @@ def play_mode(
     """``(label, source)``: ``played``/``scripted``/``unknown`` and what said so."""
     if actions <= 0:
         return "unknown", "none"
+    # Both evidence sources need one valid timestamp per accepted action.
+    # A partial log or a backwards clock cannot establish decision pacing.
+    paced = (
+        len(call_times_ms) == actions
+        and all(type(value) is int and value >= 0 for value in call_times_ms)
+        and all(after >= before for before, after in pairwise(call_times_ms))
+        and not _has_burst(call_times_ms)
+    )
     if event_calls is not None:
         # One recorded tool call per decision, and the tool's own call log
         # complete and paced like decisions — not a log rewritten afterwards.
-        played = (
-            event_calls >= actions
-            and len(call_times_ms) == actions
-            and not _has_burst(call_times_ms)
-        )
+        played = event_calls >= actions and paced
         return ("played" if played else "scripted"), "events"
-    if not call_times_ms:
-        # Actions with no recorded tool call were written without the tool.
-        return "scripted", "timing"
-    return ("scripted" if _has_burst(call_times_ms) else "played"), "timing"
+    return ("played" if paced else "scripted"), "timing"
 
 
 CASE_ID = "racing-play-v1"

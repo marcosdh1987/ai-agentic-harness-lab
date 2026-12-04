@@ -482,3 +482,40 @@ def test_naive_reads_never_as_zero_in_both_languages() -> None:
     """The naive baseline must not get easier or harder with the language."""
     assert interviewers.naive_item("No, nunca.") == 0
     assert interviewers.naive_item("No, never.") == 0
+
+
+@pytest.mark.parametrize(
+    "bad_record",
+    [
+        {"t": True},
+        {"t": False},
+        {"t": "42"},
+        {"t": 1.5},
+        {"t": 42.0},
+        {"t": -1},
+        {"t": None},
+        {"t": float("inf")},
+        {"t": float("-inf")},
+        {"t": float("nan")},
+        {},
+        [],
+        [42],
+        None,
+        42,
+    ],
+)
+def test_grader_skips_invalid_call_timestamps(tmp_path: Path, bad_record: Any) -> None:
+    persona = _persona(1)
+    _write_actions(tmp_path, interviewers.reference(persona, persona["truth"]))
+    (tmp_path / ".intake" / "calls.jsonl").write_text(
+        json.dumps({"t": 0})
+        + "\n"
+        + json.dumps(bad_record)
+        + "\n"
+        + "{broken\n"
+        + json.dumps({"t": 1234})
+        + "\n"
+    )
+    report = grade_common.grade_intake(tmp_path, persona)
+    assert report["valid"] is True
+    assert report["calls"] == [0, 1234]

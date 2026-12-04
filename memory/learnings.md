@@ -3,6 +3,15 @@
 > Non-obvious facts discovered while working: gotchas, why-it-is-this-way, dead ends
 > to avoid. Append new entries at the top. One fact per entry.
 
+## 2026-12-03 — Benchmark pacing evidence must be complete
+
+- Racing and intake share `play_mode`. Both timing-only and event-backed labels
+  need one valid chronological timestamp per accepted action; a short paced
+  fragment cannot establish that the full episode was played. Preserve raw
+  timestamp types through evaluation: `int(t)` can disguise booleans, strings
+  and fractions, or crash on a JSON number overflowing to infinity. This remains
+  a conservative observation label, not proof of model reasoning or scripting.
+
 ## 2026-12-02 — Human input cadence and replay precision are benchmark conditions
 
 - Sampling a keyboard at a model's 0.5-second decision cadence misses short taps
