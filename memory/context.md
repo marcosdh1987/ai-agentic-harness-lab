@@ -2,6 +2,12 @@
 
 ## Current work — 2026-12-04
 
+**Next resume priority (user instruction):** address Marcos's comments on the
+existing open PRs so they can be merged. Start by fetching current reviews and
+threads for PR76, PR77 and PR78. Some review fixes already live in PR78; determine
+which must be backported into the original PR branches, validate each update, and
+resolve addressed threads with evidence. Prioritize this over new features.
+
 - Local branch `codex/racing-evaluation-workbench` integrates approved, unmerged
   PR76 (vision pilot) and PR77 (timing evidence). Upstream still ends at PR73.
   Public review feedback was read without credentials; the user subsequently
