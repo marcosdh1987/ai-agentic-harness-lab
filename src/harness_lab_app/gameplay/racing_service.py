@@ -427,20 +427,19 @@ class RacingService:
                         raise RuntimeError("Vision configuration changed since launch")
             model_decide = self.countdown_policy(selected)
 
-            def decide(observation: Observation, timeout: float) -> PolicyReply:
+            def cancellation_requested() -> bool:
                 self.session.refresh(row)
-                if row.cancel_requested:
-                    raise EpisodeCancelled()
-                if time.monotonic() - started >= 600:
-                    raise RuntimeError("Episode wall budget exhausted")
-                return model_decide(observation, timeout)
+                return row.cancel_requested
 
             with self.environment_type() as env:
                 replay = run_episode(
                     env,
-                    decide,
+                    model_decide,
                     self._config(row),
                     self.runs_dir / row.episode_id / "gameplay",
+                    clock=time.monotonic,
+                    wall_deadline=started + 600,
+                    cancellation_requested=cancellation_requested,
                     policy_provenance={
                         **selected.provenance,
                         "observation_mode": row.policy_json.get(

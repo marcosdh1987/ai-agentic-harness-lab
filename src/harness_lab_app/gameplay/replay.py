@@ -88,6 +88,7 @@ def summarize(
         if ordered
         else 0.0,
         metrics={} if failure in ("provider_error", "timeout") else env.metrics(),
+        metrics_scope="partial" if failure == "wall_budget_exhausted" else "official",
     )
 
 

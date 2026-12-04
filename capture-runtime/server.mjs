@@ -21,9 +21,20 @@ function body(request){return new Promise((resolve,reject)=>{
  request.on('end',()=>overflow?reject(Object.assign(Error('body limit'),{status:413})):resolve(Buffer.concat(chunks)));
  request.on('error',reject);
 });}
-export function createFrameServer({capture,closeCapture=async()=>{},ready=()=>true,rendererHash,browserVersion,graphicsBackend='unavailable',assets=new Map(),timeoutMs=15000}){
- let busy=false,failed=false,closing;
- const release=()=>closing??=Promise.resolve().then(closeCapture);
+export function createFrameServer({capture,closeCapture=async()=>{},ready=()=>true,rendererHash,browserVersion,graphicsBackend='unavailable',assets=new Map(),timeoutMs=15000,shutdownTimeoutMs=2000,onFatal=()=>{}}){
+ let busy=false,failed=false,fatal=false,closing;
+ const release=()=>closing??=(async()=>{
+  let timer;
+  try{await Promise.race([Promise.resolve().then(closeCapture),new Promise(resolve=>{timer=setTimeout(resolve,shutdownTimeoutMs);})]);}
+  finally{clearTimeout(timer);}
+ })();
+ // Mark failed before closing Chromium: close itself emits disconnected.
+ const fail=()=>{
+  if(failed)return;
+  failed=true;fatal=true;
+  const terminate=()=>{setImmediate(()=>onFatal(1));};
+  void release().then(terminate,terminate);
+ };
  const server=http.createServer(async(request,response)=>{
   // Only the immutable asset inventory is exposed, never filesystem-derived paths.
   let pathname;try{pathname=new URL(request.url,'http://capture.invalid').pathname;}catch{return send(response,400,{detail:'Invalid request path'});}
@@ -45,11 +56,11 @@ export function createFrameServer({capture,closeCapture=async()=>{},ready=()=>tr
    if(!Buffer.isBuffer(png)||png.length<24||png.length>MAX_PNG||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||png.readUInt32BE(16)!==640||png.readUInt32BE(20)!==360)throw Error('Invalid captured PNG');
    return send(response,200,{observation_id:payload.observation_id,tick:payload.tick,image_base64:png.toString('base64'),frame_sha256:hash(png),renderer_version:RENDERER_VERSION,renderer_sha256:rendererHash,browser_version:typeof browserVersion==='function'?browserVersion():browserVersion,graphics_backend:output.graphicsBackend??'unavailable',width:640,height:360,camera:'follow',hud:false,capture_seconds:(performance.now()-started)/1000});
   }catch{
-   failed=true;void release().catch(()=>{});return send(response,503,{detail:'Frame capture unavailable'});
+   send(response,503,{detail:'Frame capture unavailable'});fail();
   }finally{clearTimeout(timer);busy=false;}
  });
  server.requestTimeout=5000;server.headersTimeout=5000;server.maxRequestsPerSocket=100;
- return {server,async close(){failed=true;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await release();}};
+ return {server,fail,async close(){failed=true;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await release();return fatal?1:0;}};
 }
 async function bakedAssets(directory){
  const assets=new Map(),digest=createHash('sha256');
@@ -71,7 +82,7 @@ export async function start(){
  const {chromium}=await import('playwright-core');
  const {assets,rendererHash}=await bakedAssets(fileURLToPath(new URL('./public/',import.meta.url)));
  let browser,context,page,browserCapture=false,graphicsBackend='unavailable';
- const instance=createFrameServer({assets,rendererHash,ready:()=>browserCapture,browserVersion:()=>browser?.version()??'unavailable',graphicsBackend:()=>graphicsBackend,
+ const instance=createFrameServer({assets,rendererHash,onFatal:code=>process.exit(code),ready:()=>browserCapture,browserVersion:()=>browser?.version()??'unavailable',graphicsBackend:()=>graphicsBackend,
   capture:async payload=>{
    await page.evaluate(pose=>window.racingCapture.render(pose),payload.pose);
    const png=await page.screenshot({type:'png',animations:'disabled',timeout:10000});
@@ -81,6 +92,7 @@ export async function start(){
  await new Promise(resolve=>instance.server.listen(port,'0.0.0.0',resolve));
  try{
   browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,timeout:20000,chromiumSandbox:false,args:['--no-sandbox','--no-zygote','--renderer-process-limit=1','--disable-extensions','--disable-crash-reporter','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  browser.on('disconnected',()=>{browserCapture=false;instance.fail();});
   context=await browser.newContext({viewport:{width:640,height:360},deviceScaleFactor:1,serviceWorkers:'block'});
   const origin=`http://127.0.0.1:${instance.server.address().port}`;
   await context.route('**/*',route=>{const url=new URL(route.request().url());return url.origin===origin&&assets.has(url.pathname)&&route.request().method()==='GET'?route.continue():route.abort();});
@@ -89,8 +101,7 @@ export async function start(){
   await page.waitForFunction(()=>window.racingCapture?.ready===true);
   graphicsBackend=await page.evaluate(()=>window.racingCapture.graphicsBackend);
   browserCapture=true;
-  browser.on('disconnected',()=>{browserCapture=false;});
-  const stop=()=>{void instance.close().then(()=>process.exit(0),()=>process.exit(1));};
+  const stop=()=>{void instance.close().then(code=>process.exit(code),()=>process.exit(1));};
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   return instance;
  }catch(error){await instance.close();throw error;}

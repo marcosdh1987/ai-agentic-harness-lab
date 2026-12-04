@@ -1,5 +1,21 @@
 # Current context
 
+## Current work — 2026-12-04
+
+- Local branch `codex/racing-evaluation-workbench` integrates approved, unmerged
+  PR76 (vision pilot) and PR77 (timing evidence). Upstream still ends at PR73.
+  Public review feedback was read without credentials; Xmartlabs gh login expired.
+- The user authorized local branches and commits, but publication must wait until
+  they return to renew the correct GitHub authorization. Work toward roughly 90%
+  consumed five-hour usage, reserve validation/handoff capacity, and never use the
+  default Sephora token. Personal contribution notes remain excluded.
+- Current priority is racing evaluation and dashboard completeness; the second,
+  more challenging game still awaits the user's requirements and is deferred.
+  The prior window ended with Docker/LM Studio shut down; the user reopened both
+  for this window. Continue one-model-at-a-time testing, excluding Qwen3.8.
+- Plan: `docs/plans/2026-12-04-racing-evaluation-workbench.md`; contract and current
+  validation: `docs/racing-evaluation-workbench.md`. Preserve v1 physics/checkpoints.
+
 ## Project
 
 AI SDLC Lab — a benchmarking harness for AI-assisted development.
