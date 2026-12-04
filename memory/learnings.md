@@ -14,6 +14,8 @@
   copying NaN into both a rejected reply and its failure defeats finalization.
 - Container health checks do not restart a live unhealthy process. Fatal browser
   errors must exit after bounded cleanup to activate the restart policy.
+- A fatal flag alone does not invalidate an already pending capture promise.
+  Recheck renderer failure after awaiting capture, before accepting its PNG.
 
 ## 2026-12-03 — Benchmark pacing evidence must be complete
 

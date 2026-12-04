@@ -1,5 +1,9 @@
 # Local racing workbench publication handoff
 
+**Superseded status:** PR76 and PR77 have since merged with their review fixes.
+PR78 is the final integration. See [the review integration record](2026-12-04-racing-review-integration.md)
+for current sequencing and validation; the publication notes below are historical.
+
 ## Published
 
 The user renewed `mmerino-xmartlabs` authorization and approved publication.

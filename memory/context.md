@@ -1,36 +1,30 @@
 # Current context
 
-## Current work — 2026-12-04
+## Racing integration baseline — 2026-12-04
 
-**Next resume priority (user instruction):** address Marcos's comments on the
-existing open PRs so they can be merged. Start by fetching current reviews and
-threads for PR76, PR77 and PR78. Some review fixes already live in PR78; determine
-which must be backported into the original PR branches, validate each update, and
-resolve addressed threads with evidence. Prioritize this over new features.
-
-- Local branch `codex/racing-evaluation-workbench` integrates approved, unmerged
-  PR76 (vision pilot) and PR77 (timing evidence). Upstream still ends at PR73.
-  Public review feedback was read without credentials; the user subsequently
-  renewed the Xmartlabs gh login and authorized publication as PR78.
-- The user initially authorized local work only, then explicitly authorized
-  publishing this branch after renewing `mmerino-xmartlabs` authentication. Work toward roughly 90%
-  consumed five-hour usage, reserve validation/handoff capacity, and never use the
-  default Sephora token. Personal contribution notes remain excluded.
-- Current priority is racing evaluation and dashboard completeness; the second,
-  more challenging game still awaits the user's requirements and is deferred.
-  The prior window ended with Docker/LM Studio shut down; the user reopened both
-  for this window. Continue one-model-at-a-time testing, excluding Qwen3.8.
-- Local implementation complete: reviewed wall/capture/intake fixes, versioned
-  metrics/decision/frame exports, accurate text HTTP timing, execution sidecars and
-  bounded failure-inclusive descriptive cohorts. Full gate and live Docker/UI
-  checks passed; Qwen/Bonsai image smokes skipped for memory headroom.
-- Publication handoff: `docs/plans/2026-12-04-racing-workbench-publication-handoff.md`.
-  Feature commit `5036400`; published PR78:
-  https://github.com/xmartlabs/sdlc-ml-python-harness-lab/pull/78 .
-  PR78 explicitly depends on still-open approved PR76/77; do not merge them
-  automatically. Recheck CI/review state before subsequent changes.
-- Plan: `docs/plans/2026-12-04-racing-evaluation-workbench.md`; contract and current
-  validation: `docs/racing-evaluation-workbench.md`. Preserve v1 physics/checkpoints.
+- The user authorized fixing all Marcos review comments and merging PR76 → PR77
+  → PR78 in order. PR76 and PR77 merged after their original branches received
+  the fixes, full local/GitHub gates passed, and review notes were answered.
+- PR76 includes explicit partial wall-budget outcomes, bounded capture recovery
+  and an additional in-flight disconnect guard. PR77 includes strict intake
+  timestamp parsing before grading. Both PR76 threads are resolved.
+- PR78 integrates their merged main and retains the complete text/vision metrics,
+  evidence, execution and cohort dashboard. Its final integration was independently
+  reviewed and passes 354 focused tests. This baseline lands through PR78; fetch
+  current GitHub merge/check state before subsequent work.
+- There is no existing `dev` branch. Use `main` as the integration/development
+  baseline, keep it synchronized with `origin/main`, and preserve personal notes.
+  Reviewed history is retained through merge commits; no force-rebase was needed.
+- GitHub work uses verified `mmerino-xmartlabs` through `github-xmartlabs` and the
+  task-specific gh configuration. Never fall back to the Sephora token. The user
+  explicitly authorized this merge sequence; no prior local-only restriction
+  remains for this work. Continue CLI/API-first operation.
+- No physics/cadence/default-checkpoint changes were made. Human calibration,
+  graded-harness vision and controlled repetitions remain separate follow-ups.
+  Qwen/Bonsai live vision remains unverified; the second, harder game awaits the
+  user's requirements. Keep one model loaded at a time and exclude Qwen3.8.
+- Current operating contract: `docs/racing-evaluation-workbench.md`.
+  Review integration: `docs/plans/2026-12-04-racing-review-integration.md`.
 
 ## Project
 
