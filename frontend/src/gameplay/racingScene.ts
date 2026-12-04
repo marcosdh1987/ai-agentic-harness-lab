@@ -5,9 +5,9 @@ import {fitTrackOverview,followCameraPose,selectFollowTarget} from './racingCame
 import type {CameraOptions} from './racingCamera.mjs';
 
 /** Original geometry-only artwork. Rendering never advances or scores the game. */
-export function createRacingScene(canvas: HTMLCanvasElement) {
+export function createRacingScene(canvas: HTMLCanvasElement, captureOptions?: {deterministicCapture?:boolean}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.setPixelRatio(captureOptions?.deterministicCapture ? 1 : Math.min(window.devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene();
@@ -118,7 +118,8 @@ export function createRacingScene(canvas: HTMLCanvasElement) {
   const observer = new ResizeObserver(resize); observer.observe(canvas); resize();
   let previousMode = '', previousTarget = -1;
   return {
-    render(state: RaceObservation, overview = false, ghost?: RaceObservation, options?: CameraOptions) {
+    graphicsBackend: (() => {const gl=renderer.getContext(),info=gl.getExtension('WEBGL_debug_renderer_info');return String(gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER)).slice(0,256);})(),
+    render(state: Pick<RaceObservation,'x'|'z'|'heading'>, overview = false, ghost?: RaceObservation, options?: CameraOptions) {
       ghostCar.visible = !!ghost;
       if (ghost) { ghostCar.position.set(ghost.x, .18, ghost.z); ghostCar.rotation.y = -ghost.heading; }
       car.position.set(state.x, .12, state.z); car.rotation.y = -state.heading;
@@ -130,7 +131,7 @@ export function createRacingScene(canvas: HTMLCanvasElement) {
         const target = selectFollowTarget([state, ghost], targetIndex) ?? state;
         const pose = followCameraPose(target);
         const position = new THREE.Vector3(pose.position.x, pose.position.y, pose.position.z);
-        followCamera.position.lerp(position, previousMode === mode && previousTarget === targetIndex ? .09 : 1);
+        followCamera.position.lerp(position, !captureOptions?.deterministicCapture && previousMode === mode && previousTarget === targetIndex ? .09 : 1);
         followCamera.lookAt(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
         camera = followCamera;
       }

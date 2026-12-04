@@ -812,6 +812,7 @@ check-frontend-host:
 	@cd frontend && npm run test:racing
 	@cd frontend && npm run test:healthtech
 	@cd frontend && npm run test:game-runtime
+	@cd frontend && npm run test:capture
 	@cd frontend && npm run test:local
 	@cd frontend && npm run test:cases
 	@cd frontend && npx vite build
@@ -1200,3 +1201,11 @@ game-runtime-check:
 .PHONY: game-runtime-verify
 game-runtime-verify:
 	@docker build --target verify -f Dockerfile.game-runtime .
+
+.PHONY: vision-up vision-down
+vision-up:
+	@docker compose --profile vision build capture
+	@docker compose --profile vision up -d --wait capture
+
+vision-down:
+	@docker compose --profile vision stop capture

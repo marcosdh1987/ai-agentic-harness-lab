@@ -1,0 +1,8 @@
+{
+  "name": "harness-lab-capture-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test server.test.mjs", "start": "node server.mjs"},
+  "dependencies": {"playwright-core": "1.64.1"}
+}

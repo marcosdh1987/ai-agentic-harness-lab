@@ -56,8 +56,21 @@ def summarize(
 ) -> EpisodeResult:
     last = frames[-1].observation if frames else initial
     failure = frames[-1].outcome if frames and frames[-1].outcome != "applied" else None
+
+    def phase_seconds(frame: Frame, name: str, fallback: float) -> float:
+        value = frame.provenance.get(name)
+        if (
+            frame.provenance.get("observation_mode") == "vision"
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and 0 <= value <= frame.latency_seconds + 1e-6
+        ):
+            return float(value)
+        return fallback
+
     latencies = [
-        frame.latency_seconds
+        phase_seconds(frame, "inference_seconds", frame.latency_seconds)
         for frame in frames
         if frame.provenance.get("model_call") is not False
     ]
@@ -67,11 +80,15 @@ def summarize(
         simulation_ticks=last.tick,
         simulation_seconds=last.tick / config.tick_rate,
         inference_seconds=sum(latencies),
+        capture_seconds=sum(
+            phase_seconds(frame, "capture_seconds", 0.0) for frame in frames
+        ),
         latency_p50_seconds=statistics.median(latencies) if latencies else 0.0,
         latency_p95_seconds=ordered[math.ceil(len(ordered) * 0.95) - 1]
         if ordered
         else 0.0,
         metrics={} if failure in ("provider_error", "timeout") else env.metrics(),
+        metrics_scope="partial" if failure == "wall_budget_exhausted" else "official",
     )
 
 

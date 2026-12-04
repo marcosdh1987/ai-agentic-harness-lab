@@ -11,7 +11,8 @@ frozen task + repo/base commit + harness strategy + validation + score + cost.
 
 The user supplied an LM Studio inventory screenshot and confirmed that all four
 models support vision. Use these installed models for this project's local-model
-work; image input through the lab's serving path has not yet been verified.
+work. Gemma image input was verified in the direct-gameplay vision pilot; Qwen and
+Bonsai vision transport still need separate live verification.
 
 | LM Studio display name | Publisher | Quantization | Format | Displayed size | Availability |
 | --- | --- | --- | --- | --- | --- |
@@ -41,9 +42,11 @@ them.
   Check actual remaining usage/reset times when available; percentages are
   account-wide snapshots, not a guaranteed task budget. Preserve a clear resume
   point when work must continue after a reset; do not promise automatic resumption.
-- Immediate authorized priority: finish the existing racing recording-studio PR
-  (#73), including review fixes, integration with current main, validation and
-  publication. Keep larger functionality in separate contributions.
+- Recording-studio PR #73 is merged (verified 2026-12-02), merge commit
+  `ddde90d0386f3dbea9fe18d9f552f0b492ee468b`. Next reset: start with responsive
+  human controls; keep reverse/physics versioning, vision and measurement/dashboard
+  improvements in bounded follow-up PRs. The saved roadmap is
+  `docs/plans/2026-12-02-racing-calibration-vision-and-measurement.md`.
 - Periodically propose small, evidence-backed robustness, efficiency,
   performance or maintainability improvements after inspecting current upstream.
   Keep these bounded; avoid speculative broad refactors.
@@ -92,6 +95,18 @@ them.
   recording-studio PR branch are on `xmartlabs/sdlc-ml-python-harness-lab`.
 
 ## Active focus
+
+**Current handoff (2026-12-03):** PR73 is merged. The user reprioritized the
+vision capability in the new window. Branch `codex/racing-vision-pilot` adds an
+optional isolated Docker renderer and image-only direct LM Studio racing mode;
+see `docs/racing-vision-pilot.md` and ADR-0106. Gemma produced three valid image
+actions with archived evidence and was unloaded afterward; this is a capability
+smoke, not a completed lap or matched-condition benchmark. Human calibration,
+reverse/physics versioning, graded-case vision integration, comparison eligibility
+and richer metric/dashboard summaries remain follow-ups. Preserve the v1 engine
+and all five shipped checkpoints. Review the roadmap before expanding scope.
+Older active-focus entries below are historical and require revalidation against
+current main.
 
 **Antigravity CLI as `antigravity_cli` (ADR-0096, uncommitted on `main`,
 2026-11-22).** `agy` 1.5.14 pinned in `Dockerfile.runner` (sha512), Docker only,
