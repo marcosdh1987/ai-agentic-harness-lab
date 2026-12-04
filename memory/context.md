@@ -17,6 +17,8 @@
   metrics/decision/frame exports, accurate text HTTP timing, execution sidecars and
   bounded failure-inclusive descriptive cohorts. Full gate and live Docker/UI
   checks passed; Qwen/Bonsai image smokes skipped for memory headroom.
+- Publication handoff: `docs/plans/2026-12-04-racing-workbench-publication-handoff.md`.
+  Feature commit `5036400`; no new PR or push authorized/performed this window.
 - Plan: `docs/plans/2026-12-04-racing-evaluation-workbench.md`; contract and current
   validation: `docs/racing-evaluation-workbench.md`. Preserve v1 physics/checkpoints.
 
