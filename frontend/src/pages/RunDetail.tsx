@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { languageLabel } from "../caseLanguages.mjs";
 import { ArtifactsPanel } from "../components/ArtifactsPanel";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { HarnessCatalog } from "../components/HarnessCatalog";
@@ -14,6 +15,8 @@ import { RunProgressPanel } from "../components/RunProgressPanel";
 import { SandboxPanel } from "../components/SandboxPanel";
 import { StateBadge } from "../components/StateBadge";
 import { formatDuration, formatRunDate } from "../dates";
+import { harnessLabel } from "../harnesses";
+import { InterviewView } from "../components/InterviewView";
 import { defineMessages, useMessages } from "../i18n";
 import type {
   AttributionRecord,
@@ -41,6 +44,11 @@ type RunDetailProps = {
   onContinueRun?: (runId: string, prompt: string, maxSteps?: number) => Promise<RunRecord>;
 };
 
+// Three.js loads only when a replay is opened, not with every run page.
+const RacingReplay = lazy(() =>
+  import("../components/RacingReplay").then((module) => ({ default: module.RacingReplay }))
+);
+
 const POLL_INTERVAL_MS = 1500;
 export const CANCELLABLE_STATES: RunRecord["state"][] = ["pending", "running"];
 export const RETRYABLE_STATES: RunRecord["state"][] = ["failed", "cancelled"];
@@ -57,10 +65,10 @@ const CONTINUE_STEP_OPTIONS = [1, 3, 6, 10];
 
 // Harnesses whose CLI emitted final summaries, not per-tool logs, in older
 // runs — so file/tool/governance attribution can't be parsed from them. claude,
-// codex and gemini runs now capture JSON event streams (first-class tool calls,
-// ADR-0094), so they only fall back to the summary-only note when their
-// attribution carries no signals (runs from before the streams).
-const SUMMARY_ONLY_HARNESSES = new Set(["claude", "codex", "gemini"]);
+// codex, gemini and antigravity_cli runs now capture JSON event streams
+// (first-class tool calls, ADR-0094, ADR-0096), so they only fall back to the
+// summary-only note when their attribution carries no signals.
+const SUMMARY_ONLY_HARNESSES = new Set(["claude", "codex", "gemini", "antigravity_cli"]);
 
 const MESSAGES = defineMessages({
   en: {
@@ -78,6 +86,7 @@ const MESSAGES = defineMessages({
       governance: "Governance",
       executorModel: "Executor model",
       executorEffort: "Reasoning effort",
+      language: "Language",
       cliVersion: "CLI version",
       sandbox: "Sandbox",
       billing: "Billing",
@@ -127,7 +136,7 @@ const MESSAGES = defineMessages({
       sentSpans: (spans: number, sessionId: string) => `Sent ${spans} spans to session ${sessionId}.`,
       exportFailed: "Export failed."
     },
-    tabs: { detail: "Detail", terminal: "Terminal", desktop: "Desktop", play: "Play" },
+    tabs: { detail: "Detail", replay: "Replay", interview: "Interview", terminal: "Terminal", desktop: "Desktop", play: "Play" },
     summary: {
       score: "Score",
       interventions: "Interventions",
@@ -183,6 +192,12 @@ const MESSAGES = defineMessages({
       subscriptionCost: "(subscription quota — no per-token price)",
       estimatedCost: (value: number, model: string, asOf: string) =>
         `≈ ${value.toFixed(2)} estimated at the API list price of ${model} (short context, ${asOf}); a subscription run has no real bill.`,
+      apiListPriceEstimate: (model: string, asOf: string) =>
+        `(estimated at the Gemini API list price${model ? ` of ${model}` : ""}${asOf ? `, ${asOf}` : ""} — agy reports tokens, not a bill)`,
+      // The backend says why when it knows: no tokens reported, a slug outside
+      // the verified catalog, or a model with no published price.
+      apiPriceUnknown: (reason: string) =>
+        reason ? `(cost unknown: ${reason})` : "(no published price for this model)",
       steps: "Steps",
       interventions: "Interventions",
       timeMin: "Time (min)",
@@ -371,6 +386,7 @@ const MESSAGES = defineMessages({
       governance: "Gobernanza",
       executorModel: "Modelo ejecutor",
       executorEffort: "Esfuerzo de razonamiento",
+      language: "Idioma",
       cliVersion: "Versión del CLI",
       sandbox: "Sandbox",
       billing: "Facturación",
@@ -421,7 +437,7 @@ const MESSAGES = defineMessages({
       sentSpans: (spans: number, sessionId: string) => `Se enviaron ${spans} spans a la sesión ${sessionId}.`,
       exportFailed: "Falló la exportación."
     },
-    tabs: { detail: "Detalle", terminal: "Terminal", desktop: "Escritorio", play: "Jugar" },
+    tabs: { detail: "Detalle", replay: "Replay", interview: "Entrevista", terminal: "Terminal", desktop: "Escritorio", play: "Jugar" },
     summary: {
       score: "Puntaje",
       interventions: "Intervenciones",
@@ -479,6 +495,12 @@ const MESSAGES = defineMessages({
       subscriptionCost: "(cuota de suscripción — sin precio por token)",
       estimatedCost: (value: number, model: string, asOf: string) =>
         `≈ ${value.toFixed(2)} estimado al precio de lista de la API de ${model} (contexto corto, ${asOf}); una corrida con suscripción no tiene cobro real.`,
+      apiListPriceEstimate: (model: string, asOf: string) =>
+        `(estimado al precio de lista de la API de Gemini${model ? ` de ${model}` : ""}${asOf ? `, ${asOf}` : ""} — agy informa tokens, no una factura)`,
+      // The backend says why when it knows: no tokens reported, a slug outside
+      // the verified catalog, or a model with no published price.
+      apiPriceUnknown: (reason: string) =>
+        reason ? `(costo desconocido: ${reason})` : "(no hay precio publicado para este modelo)",
       steps: "Pasos",
       interventions: "Intervenciones",
       timeMin: "Tiempo (min)",
@@ -712,7 +734,7 @@ function RunConditionStrip({
         </div>
         <div>
           <span>{m.condition.harness}</span>
-          <strong>{context.harness}</strong>
+          <strong>{harnessLabel(context.harness)}</strong>
         </div>
         <div>
           <span>{m.condition.governance}</span>
@@ -726,6 +748,13 @@ function RunConditionStrip({
           <div>
             <span>{m.condition.executorEffort}</span>
             <strong>{context.executor_effort || m.condition.effortDefault}</strong>
+          </div>
+        ) : null}
+        {/* The interview language, for a case that offers several (ADR-0105). */}
+        {context.language ? (
+          <div>
+            <span>{m.condition.language}</span>
+            <strong>{languageLabel(context.language)}</strong>
           </div>
         ) : null}
         {metadata?.harness_cli_version ? (
@@ -819,15 +848,25 @@ export function RunDetail({
   // at it. Read once, at mount — after that the tab is yours.
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
-  const [tab, setTab] = useState<"detail" | "terminal" | "desktop" | "play">(
-    requestedTab === "terminal" || requestedTab === "desktop" || requestedTab === "play"
+  const [tab, setTab] = useState<"detail" | "replay" | "interview" | "terminal" | "desktop" | "play">(
+    requestedTab === "terminal" ||
+      requestedTab === "desktop" ||
+      requestedTab === "play" ||
+      requestedTab === "replay" ||
+      requestedTab === "interview"
       ? requestedTab
       : "detail"
   );
   // `?tab=play` is only honoured once the run is known to ship a game: before
   // its context loads, or on a run with no play_command, the Play tab does not
   // exist, and showing its panel would offer a Launch the worker must refuse.
-  const shownTab = tab === "play" && !runContext?.play_command ? "detail" : tab;
+  // `?tab=replay` likewise waits for a graded racing episode (ADR-0103).
+  const shownTab =
+    (tab === "play" && !runContext?.play_command) ||
+    (tab === "replay" && !runContext?.racing_replay) ||
+    (tab === "interview" && !runContext?.interview)
+      ? "detail"
+      : tab;
   const consoleRef = useRef<HTMLDivElement | null>(null);
   // A claude run with events-based attribution has real tool counts; only fall
   // back to the summary-only explainer when there is nothing to show.
@@ -1418,10 +1457,17 @@ export function RunDetail({
         </p>
       </div>
       <div className="run-tabs">
-        {/* Play only when the case ships a game to start (ADR-0078). */}
-        {(runContext?.play_command
-          ? (["detail", "play", "terminal", "desktop"] as const)
-          : (["detail", "terminal", "desktop"] as const)
+        {/* Play only when the case ships a game to start (ADR-0078); Replay
+            only when the run has a graded racing episode (ADR-0103). */}
+        {(
+          [
+            "detail",
+            ...(runContext?.racing_replay ? (["replay"] as const) : []),
+            ...(runContext?.interview ? (["interview"] as const) : []),
+            ...(runContext?.play_command ? (["play"] as const) : []),
+            "terminal",
+            "desktop",
+          ] as const
         ).map((name) => (
           <button
             className={shownTab === name ? "run-tab active" : "run-tab"}
@@ -1434,7 +1480,13 @@ export function RunDetail({
         ))}
       </div>
       {shownTab === "play" && runContext ? <PlayGuide context={runContext} /> : null}
-      {shownTab !== "detail" ? (
+      {shownTab === "replay" ? (
+        <Suspense fallback={<p className="muted">…</p>}>
+          <RacingReplay runId={run.run_id} />
+        </Suspense>
+      ) : null}
+      {shownTab === "interview" ? <InterviewView runId={run.run_id} /> : null}
+      {shownTab !== "detail" && shownTab !== "replay" && shownTab !== "interview" ? (
         <SandboxPanel key={shownTab} kind={shownTab} runId={run.run_id} />
       ) : null}
       {shownTab === "detail" ? (
@@ -1616,7 +1668,25 @@ export function RunDetail({
               <div>
                 <span>{m.validation.costUsd}</span>
                 <strong>
-                  {validation.cost?.cost_usd ?? "—"}
+                  {validation.cost?.cost_usd != null &&
+                  validation.cost.cost_source === "api_list_price_estimate"
+                    ? `≈ ${validation.cost.cost_usd}`
+                    : (validation.cost?.cost_usd ?? "—")}
+                  {validation.cost?.cost_source === "api_list_price_estimate" ? (
+                    <span className="muted small">
+                      {" "}
+                      {m.validation.apiListPriceEstimate(
+                        validation.cost.cost_basis?.model ?? validation.cost.api_model ?? "",
+                        validation.cost.cost_basis?.as_of ?? ""
+                      )}
+                    </span>
+                  ) : null}
+                  {validation.cost?.cost_source === "api_price_unknown" ? (
+                    <span className="muted small">
+                      {" "}
+                      {m.validation.apiPriceUnknown(validation.cost.cost_unknown_reason ?? "")}
+                    </span>
+                  ) : null}
                   {validation.cost?.cost_usd == null &&
                   validation.cost?.cost_source === "subscription_quota" ? (
                     <span className="muted small"> {m.validation.subscriptionCost}</span>

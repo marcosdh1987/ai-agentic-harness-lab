@@ -1,4 +1,11 @@
 import type {
+  AdhocApplyCheck,
+  AdhocPatch,
+  AdhocRunRecord,
+  AdhocSource,
+  AdhocTask,
+  AdhocTaskDetail,
+  AdhocTaskSummary,
   ArtifactRecord,
   AttentionFeed,
   AttributionRecord,
@@ -34,6 +41,8 @@ import type {
   HealthReport,
   NativeCliStatus,
   NativeConnectState,
+  ApiKeyOpState,
+  AgyModelsState,
   LangfuseExport,
   LangfuseStatus,
   LMStudioCatalog,
@@ -54,9 +63,12 @@ import type {
   GateCheckRecord,
   GroupIssueResult,
   LocalGuardReport,
+  LocalHubSearchResult,
   LocalHistoryRow,
   LocalLoadConfig,
   LocalLoadResult,
+  LocalPullJob,
+  LocalPullStarted,
   LocalMachine,
   LocalMemoryEstimate,
   LocalModelInfo,
@@ -81,8 +93,13 @@ import type {
   RunValidationResult,
   SaveImprovementsResult,
   SavedProposalRecord,
+  StoragePurgeResult,
+  StoragePurgeScope,
+  StorageReport,
   SessionState,
   RunContext,
+  RacingReplayRecord,
+  InterviewRecord,
   RunEventRecord,
   RetryMode,
   RetryOptions,
@@ -94,6 +111,9 @@ import type {
   StagedSkillImportPreview,
   StagedSkillPromoteResult,
   StagedSkillRecord,
+  AdhocHarnessLevel,
+  AdhocReviewDepth,
+  AdhocDeleteUnkeptResult,
   SuggestionRecord,
   SwebenchProInstance,
   TargetCreatePayload,
@@ -364,6 +384,9 @@ export const api = {
   // The home page's two calls. Kept separate because they answer different
   // questions: what should I do next, and what does the lab currently hold.
   getRunContext: (runId: string) => request<RunContext>(`/api/runs/${runId}/context`),
+  getRacingReplay: (runId: string) =>
+    request<RacingReplayRecord>(`/api/runs/${runId}/racing-replay`),
+  getInterview: (runId: string) => request<InterviewRecord>(`/api/runs/${runId}/interview`),
   getAttention: () => request<AttentionFeed>("/api/attention"),
   getEvidenceSummary: () => request<EvidenceSummary>("/api/evidence-summary"),
   listExperiments: () => request<ExperimentRecord[]>("/api/experiments"),
@@ -413,7 +436,7 @@ export const api = {
     case_ids: string[];
     profile?: string;
     repetitions?: number;
-    harness?: "claude" | "opencode" | "codex" | "gemini";
+    harness?: "claude" | "opencode" | "codex" | "gemini" | "antigravity_cli";
     /** Reasoning effort pinned in every arm (ADR-0081); "" = the CLI default. */
     effort?: string;
     /** "catalog": profile vs profile + skill. "staged": no skill vs a staged one (ADR-0091). */
@@ -435,7 +458,7 @@ export const api = {
     source: "catalog" | "staged";
     base: "minimal" | "full" | "both";
     repetitions: number;
-    harness?: "claude" | "opencode" | "codex" | "gemini";
+    harness?: "claude" | "opencode" | "codex" | "gemini" | "antigravity_cli";
     /** Reasoning effort pinned in every arm (ADR-0081); "" = the CLI default. */
     effort?: string;
     reuse_measured?: boolean;
@@ -453,9 +476,11 @@ export const api = {
     model: string;
     levels: string[];
     repetitions: number;
-    harness?: "claude" | "opencode" | "codex" | "gemini";
+    harness?: "claude" | "opencode" | "codex" | "gemini" | "antigravity_cli";
     /** Reasoning effort pinned in every arm (ADR-0081); "" = the CLI default. */
     effort?: string;
+    /** Interview language pinned in every arm (ADR-0105); "" = the case's default. */
+    case_language?: string;
   }) =>
     request<{ family_id: string; experiments: (ExperimentRecord & { warnings?: string[] })[] }>(
       "/api/experiments/harness-levels",
@@ -469,7 +494,7 @@ export const api = {
     case_ids: string[];
     base?: "minimal" | "full";
     repetitions: number;
-    harness?: "claude" | "opencode" | "codex" | "gemini";
+    harness?: "claude" | "opencode" | "codex" | "gemini" | "antigravity_cli";
     /** Reasoning effort pinned in every arm (ADR-0081); "" = the CLI default. */
     effort?: string;
   }) =>
@@ -905,6 +930,12 @@ export const api = {
     ),
   readNativeCliLogin: (harness: string) =>
     request<NativeConnectState>(`/api/harness/clis/${harness}/connect`),
+  /** The code Google showed after an Antigravity sign-in (ADR-0097). */
+  submitNativeCliCode: (harness: string, code: string) =>
+    request<NativeConnectState>(`/api/harness/clis/${harness}/connect/code`, {
+      method: "POST",
+      body: JSON.stringify({ code })
+    }),
   disconnectNativeCli: (harness: string) =>
     request<{ harness: string; state: string }>(
       `/api/harness/clis/${harness}/connect`,
@@ -917,10 +948,119 @@ export const api = {
     ),
   readNativeCliTest: (harness: string) =>
     request<NativeConnectState>(`/api/harness/clis/${harness}/test`),
+  /**
+   * Store an API-key CLI's key (ADR-0096). The worker writes it; poll
+   * `readCliApiKeyOp` until "saved" or "failed". Never echoed back.
+   */
+  saveCliApiKey: (harness: string, apiKey: string) =>
+    request<ApiKeyOpState>(`/api/harness/clis/${harness}/api-key`, {
+      method: "PUT",
+      body: JSON.stringify({ api_key: apiKey })
+    }),
+  readCliApiKeyOp: (harness: string) =>
+    request<ApiKeyOpState>(`/api/harness/clis/${harness}/api-key`),
+  /** Forget the key, its last test and its model list. */
+  removeCliApiKey: (harness: string) =>
+    request<ApiKeyOpState>(`/api/harness/clis/${harness}/api-key`, { method: "DELETE" }),
+  /** Ask the CLI which model slugs it offers with this key; poll `readCliModels`. */
+  refreshCliModels: (harness: string) =>
+    request<AgyModelsState>(`/api/harness/clis/${harness}/models`, { method: "POST" }),
+  readCliModels: (harness: string) =>
+    request<AgyModelsState>(`/api/harness/clis/${harness}/models`),
   heal: (action: string) =>
     request<HealResult>("/api/health/heal", {
       method: "POST",
       body: JSON.stringify({ action })
+    }),
+
+  // --- Ad hoc tasks on the operator's own repository (ADR-0095) -------------
+  getAdhocSource: (path: string) =>
+    request<AdhocSource>(`/api/adhoc/source?path=${encodeURIComponent(path)}`),
+  createAdhocTask: (payload: {
+    source: string;
+    title?: string;
+    prompt: string;
+    setup_commands?: string[];
+    validation_commands?: string[];
+    trial_skill?: string;
+    invoke_trial_skill?: boolean;
+  }) =>
+    request<AdhocTask>("/api/adhoc/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  /** Review one pull request whose head is already in the folder (ADR-0100). */
+  createAdhocPrReview: (payload: {
+    source: string;
+    pr_number: number;
+    head_ref: string;
+    base_ref?: string;
+    repo?: string;
+    pr_title?: string;
+    pr_body?: string;
+    depth?: AdhocReviewDepth;
+    trial_skill?: string;
+    invoke_trial_skill?: boolean;
+  }) =>
+    request<AdhocTask>("/api/adhoc/pr-reviews", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  listAdhocTasks: () => request<AdhocTaskSummary[]>("/api/adhoc/tasks"),
+  getAdhocTask: (taskId: string) =>
+    request<AdhocTaskDetail>(`/api/adhoc/tasks/${taskId}`),
+  updateAdhocTask: (taskId: string, changes: { title?: string; prompt?: string; keep?: boolean }) =>
+    request<AdhocTask>(`/api/adhoc/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(changes)
+    }),
+  deleteUnkeptAdhocTasks: () =>
+    request<AdhocDeleteUnkeptResult>("/api/adhoc/tasks/delete-unkept", { method: "POST" }),
+  deleteAdhocTask: (taskId: string, force = false) =>
+    request<void>(`/api/adhoc/tasks/${taskId}?force=${force ? "true" : "false"}`, {
+      method: "DELETE"
+    }),
+  launchAdhocRun: (
+    taskId: string,
+    payload: {
+      harness: string;
+      executor_model?: string;
+      executor_effort?: string;
+      max_steps?: number;
+      harness_level?: AdhocHarnessLevel;
+      trial_skill?: string;
+      invoke_trial_skill?: boolean;
+    }
+  ) =>
+    request<AdhocRunRecord>(`/api/adhoc/tasks/${taskId}/runs`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  getAdhocRun: (runId: string) => request<AdhocRunRecord>(`/api/adhoc/runs/${runId}`),
+  getAdhocPatch: (runId: string) => request<AdhocPatch>(`/api/adhoc/runs/${runId}/patch`),
+  getAdhocApplyCheck: (runId: string) =>
+    request<AdhocApplyCheck>(`/api/adhoc/runs/${runId}/apply-check`),
+  applyAdhocRun: (runId: string) =>
+    request<AdhocRunRecord>(`/api/adhoc/runs/${runId}/apply`, { method: "POST" }),
+  judgeAdhocRun: (runId: string) =>
+    request<AdhocRunRecord>(`/api/adhoc/runs/${runId}/judge`, { method: "POST" }),
+  undoAdhocRun: (runId: string) =>
+    request<AdhocRunRecord>(`/api/adhoc/runs/${runId}/undo`, { method: "POST" }),
+  decideAdhocRun: (
+    runId: string,
+    payload: { decision: "approved" | "rejected" | "discarded"; reason?: string; notes?: string }
+  ) =>
+    request<AdhocRunRecord>(`/api/adhoc/runs/${runId}/decision`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  // --- Storage (ADR-0095) ---------------------------------------------------
+  getStorage: () => request<StorageReport>("/api/storage"),
+  purgeStorage: (scope: StoragePurgeScope, olderThanDays?: number) =>
+    request<StoragePurgeResult>("/api/storage/purge", {
+      method: "POST",
+      body: JSON.stringify({ scope, older_than_days: olderThanDays ?? null })
     }),
 
   // --- Tune your local model (spec 2026-11-08-local-model-tuning) ----------
@@ -1060,6 +1200,20 @@ export const api = {
       request<LocalProfileCompareResult>(
         `/api/local/profiles/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`
       ),
+
+    /** Models to download: the curated list (empty query) or a Hugging Face search. */
+    hubSearch: (query: string, machine: MachineSpec | null) =>
+      request<LocalHubSearchResult>("/api/local/hub/search", {
+        method: "POST",
+        body: JSON.stringify({ query, machine })
+      }),
+    /** Ask the server to download a model; poll `getPull` for progress. */
+    startPull: (kind: LocalServerKind, url: string, model: string, quantization = "") =>
+      request<LocalPullStarted>("/api/local/pulls", {
+        method: "POST",
+        body: JSON.stringify({ kind, url, model, quantization })
+      }),
+    getPull: (jobId: string) => request<LocalPullJob>(`/api/local/pulls/${encodeURIComponent(jobId)}`),
 
     modelLoadCheck: (model: string) =>
       request<LocalModelLoadCheck>(`/api/local/model-load-check?model=${encodeURIComponent(model)}`)

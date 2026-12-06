@@ -15,6 +15,67 @@ def _sqlite_path(database_url: str) -> Path | None:
     return Path(database_url.removeprefix(prefix))
 
 
+class LabDatabaseInUse(RuntimeError):
+    """The host tried to open the database the running Docker stack writes."""
+
+
+def _stack_api_running() -> bool:
+    """True when the compose stack's ``api`` service is up (host side only)."""
+    import shutil
+    import subprocess
+
+    if shutil.which("docker") is None:
+        return False
+    try:
+        out = subprocess.run(
+            ["docker", "compose", "ps", "--services", "--filter", "status=running"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "api" in out.split()
+
+
+def _refuse_host_open_of_live_db(engine, sqlite_path: Path) -> None:
+    """Stop a host process from opening the stack's own SQLite file.
+
+    On the Docker Desktop bind mount SQLite's locks do not span the Mac and the
+    VM. A host process that opens ``data/app/harness_lab.db`` checkpoints on
+    close and deletes the ``-wal``/``-shm`` the containers still hold open, so
+    every later api commit lands in an unlinked WAL no worker can read: a launch
+    returns 201 and the worker silently skips a run it cannot find
+    (clinic-slots-t1-K-005, 2026-11-24; also 2026-11-17 and 2026-11-19).
+
+    Checked on the first connection, not at import, so importing the module
+    stays free. Applies only to the default database on the host: inside a
+    container, or with an explicit ``HARNESS_LAB_DATABASE_URL`` (``make
+    app-host``, a scratch copy), nothing changes. ``make`` targets reach the
+    live database through the api container instead (``LAB_PY``).
+    """
+    import os
+
+    if Path("/.dockerenv").exists() or os.environ.get("HARNESS_LAB_DATABASE_URL"):
+        return
+    checked: list[bool] = []
+
+    @event.listens_for(engine, "do_connect")
+    def _guard(*_args, **_kwargs):
+        if not checked:
+            checked.append(_stack_api_running())
+        if checked[0]:
+            raise LabDatabaseInUse(
+                f"{sqlite_path} belongs to the running Docker stack. Opening it "
+                "from the host deletes the WAL the containers write to. Run this "
+                "inside the api container (docker compose exec -T api python …, "
+                "or a make target), stop the stack first (make app-down), or set "
+                "HARNESS_LAB_DATABASE_URL to a copy."
+            )
+        return None
+
+
 def get_engine():
     settings = get_settings()
     sqlite_path = _sqlite_path(settings.database_url)
@@ -27,6 +88,8 @@ def get_engine():
     )
     engine = create_engine(settings.database_url, connect_args=connect_args)
     if settings.database_url.startswith("sqlite"):
+        if sqlite_path is not None:
+            _refuse_host_open_of_live_db(engine, sqlite_path)
         _tune_sqlite(engine)
     return engine
 
@@ -265,6 +328,15 @@ def _apply_sqlite_compat_migrations() -> None:
                     "VARCHAR NOT NULL DEFAULT ''"
                 )
             )
+        # The interview language (ADR-0105). Backfills "", the case's default
+        # language: every historical run ran in its case's only language.
+        if runconfig_columns and "case_language" not in runconfig_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE runconfig ADD COLUMN case_language "
+                    "VARCHAR NOT NULL DEFAULT ''"
+                )
+            )
         # A retry that continues after the last completed step (ADR-0083). 0 is
         # every run before it: it ran its steps from the first.
         if runconfig_columns and "resume_from_step" not in runconfig_columns:
@@ -385,6 +457,62 @@ def _apply_sqlite_compat_migrations() -> None:
             connection.execute(
                 text("ALTER TABLE localmachine ADD COLUMN bandwidth_gbs FLOAT")
             )
+
+        # When a run's bulky files were purged (ADR-0095). Null for every run
+        # before purging existed: they still have all their files.
+        if columns and "purged_at" not in columns:
+            connection.execute(text("ALTER TABLE run ADD COLUMN purged_at DATETIME"))
+        adhoc_run_columns = {
+            row[1]
+            for row in connection.execute(
+                text("PRAGMA table_info('adhocrun')")
+            ).fetchall()
+        }
+        if adhoc_run_columns and "applied_hashes" not in adhoc_run_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE adhocrun ADD COLUMN applied_hashes JSON "
+                    "NOT NULL DEFAULT '{}'"
+                )
+            )
+        adhoc_task_columns = {
+            row[1]
+            for row in connection.execute(
+                text("PRAGMA table_info('adhoctask')")
+            ).fetchall()
+        }
+        # No task was kept before the operator could mark one.
+        if adhoc_task_columns and "keep" not in adhoc_task_columns:
+            connection.execute(
+                text("ALTER TABLE adhoctask ADD COLUMN keep BOOLEAN NOT NULL DEFAULT 0")
+            )
+        # Every ad hoc run before harness levels ran on the repository alone.
+        if adhoc_run_columns and "harness_level" not in adhoc_run_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE adhocrun ADD COLUMN harness_level VARCHAR "
+                    "NOT NULL DEFAULT 'repo'"
+                )
+            )
+        # ADR-0100: a task's default trial skill, its pull request, and the
+        # skill version each run used. Older rows had none of them.
+        if adhoc_run_columns and "trial_skill_hashes" not in adhoc_run_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE adhocrun ADD COLUMN trial_skill_hashes JSON "
+                    "NOT NULL DEFAULT '{}'"
+                )
+            )
+        for column, ddl in (
+            ("trial_skill", "VARCHAR NOT NULL DEFAULT ''"),
+            ("invoke_trial_skill", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("pr_ref", "VARCHAR NOT NULL DEFAULT ''"),
+            ("pr_base_ref", "VARCHAR NOT NULL DEFAULT ''"),
+        ):
+            if adhoc_task_columns and column not in adhoc_task_columns:
+                connection.execute(
+                    text(f"ALTER TABLE adhoctask ADD COLUMN {column} {ddl}")
+                )
 
         _migrate_staged_skills(connection)
 

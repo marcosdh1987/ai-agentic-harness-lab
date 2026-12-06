@@ -15,7 +15,7 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
     task_routes={"harness_lab_app.tasks.*": {"queue": "runs"}},
-    imports=("harness_lab_app.tasks",),
+    imports=("harness_lab_app.tasks", "harness_lab_app.gameplay.tasks"),
 )
 
 
@@ -138,6 +138,33 @@ def enqueue_improve(
     )
 
 
+def enqueue_adhoc_judge(run_id: str) -> None:
+    """Publish an LLM-judge grading of an ad hoc run (ADR-0095).
+
+    Interactive lane: one model call, and the operator is looking at the page.
+    """
+    celery_app.send_task(
+        "harness_lab_app.tasks.judge_adhoc_run",
+        args=[run_id],
+        queue=INTERACTIVE_QUEUE,
+        retry=False,
+    )
+
+
+def enqueue_adhoc_apply(run_id: str, undo: bool = False) -> None:
+    """Publish an apply/undo of an ad hoc change (ADR-0095).
+
+    On the interactive lane: it takes seconds and a person is waiting, and on
+    the run lane it would queue behind a benchmark of several hours.
+    """
+    celery_app.send_task(
+        "harness_lab_app.tasks.apply_adhoc_change",
+        args=[run_id, undo],
+        queue=INTERACTIVE_QUEUE,
+        retry=False,
+    )
+
+
 def enqueue_sandbox_start(run_id: str, kind: str) -> None:
     """Publish a task to launch a validation sandbox (runs in the worker)."""
     celery_app.send_task(
@@ -186,7 +213,13 @@ def enqueue_native_cli(task: str, harness: str, **kwargs: str) -> None:
     A device login waits for a person for up to fifteen minutes; on a run lane
     it would hold every run behind it. Raises if the broker is unreachable.
     """
-    if task not in {"connect_native_cli", "test_native_cli", "disconnect_native_cli"}:
+    if task not in {
+        "connect_native_cli",
+        "test_native_cli",
+        "disconnect_native_cli",
+        "remove_cli_api_key",
+        "refresh_cli_models",
+    }:
         raise ValueError(task)
     celery_app.send_task(
         f"harness_lab_app.tasks.{task}",
@@ -194,6 +227,23 @@ def enqueue_native_cli(task: str, harness: str, **kwargs: str) -> None:
         kwargs=kwargs,
         queue=INTERACTIVE_QUEUE,
         retry=False,
+    )
+
+
+def enqueue_save_api_key(harness: str, drop: str) -> None:
+    """Ask the worker, which alone may write the store, to collect a key.
+
+    The message carries only the name of the 0600 drop file the API wrote
+    (:func:`harness_lab_app.api_key_auth.write_drop`), never the key: a worker
+    that does not know the task logs the whole message body.
+    """
+    celery_app.send_task(
+        "harness_lab_app.tasks.save_cli_api_key",
+        args=[harness],
+        kwargs={"drop": drop},
+        queue=INTERACTIVE_QUEUE,
+        retry=False,
+        ignore_result=True,
     )
 
 

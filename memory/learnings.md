@@ -3,6 +3,86 @@
 > Non-obvious facts discovered while working: gotchas, why-it-is-this-way, dead ends
 > to avoid. Append new entries at the top. One fact per entry.
 
+## 2026-12-04 — Preserve measurement evidence across operational failures
+
+- A worker wall limit is an operational stop, not a provider failure. Explicit
+  pre-call stops are not provider attempts; an in-flight timeout at that boundary
+  still counts. Missing phases are null, not measured zero-duration samples.
+- Corrupt selection artifacts must consume the shared read budget before parsing.
+  Otherwise repeated rejected files bypass aggregate memory/I/O limits.
+- Optional provider metadata needs validation before it enters failure provenance;
+  copying NaN into both a rejected reply and its failure defeats finalization.
+- Container health checks do not restart a live unhealthy process. Fatal browser
+  errors must exit after bounded cleanup to activate the restart policy.
+- A fatal flag alone does not invalidate an already pending capture promise.
+  Recheck renderer failure after awaiting capture, before accepting its PNG.
+
+## 2026-12-03 — Benchmark pacing evidence must be complete
+
+- Racing and intake share `play_mode`. Both timing-only and event-backed labels
+  need one valid chronological timestamp per accepted action; a short paced
+  fragment cannot establish that the full episode was played. Preserve raw
+  timestamp types through evaluation: `int(t)` can disguise booleans, strings
+  and fractions, or crash on a JSON number overflowing to infinity. This remains
+  a conservative observation label, not proof of model reasoning or scripting.
+
+## 2026-12-02 — Human input cadence and replay precision are benchmark conditions
+
+- Sampling a keyboard at a model's 0.5-second decision cadence misses short taps
+  and holds captured steering too long. Capture human inputs independently,
+  preserve their applied cadence, and label unequal control bandwidth. A mixed
+  ghost demo is not a matched-condition experiment.
+- Identical scripted controllers overlap visually. The shipped 45 KB pack now
+  contains three distinct real-model partials, a SCRIPTED baseline and the user's
+  verified human lap; it is demonstration evidence, not a model ranking.
+- Docker and host Node can differ at about `1e-15` in trajectory floats, changing
+  observation hashes. Bundled-only verification checks real physics within fixed
+  float tolerance before retaining recorded precision; meaningful drift and engine
+  mismatches still fail. Ordinary replay verification remains strict.
+- Resume plan: `docs/plans/2026-12-02-racing-calibration-vision-and-measurement.md`.
+
+## 2026-11-24 — A run stuck `pending` with a worker that "succeeded" means the WAL was deleted
+
+Symptom: the launch returns 201, the worker logs `execute_run ... succeeded in 0.8s`, and the run never leaves `pending`. A fresh process cannot find the run, the experiment or a machine saved minutes before, while the api still serves all three. Cause: a host process opened `data/app/harness_lab.db` (here `make check` through `test_prune_script` → `prune.main` → `init_db()`). SQLite deleted `-wal`/`-shm` on close, because locks do not cross the Docker Desktop mount. Every container kept writing to the unlinked files (`ls -l /proc/*/fd` shows `(deleted)`). `_execute_run_body` returns silently when `run is None`.
+
+Fixes:
+- The root `tests/conftest.py` forces a scratch `HARNESS_LAB_DATABASE_URL`.
+- `scripts/prune.py` validates arguments before `init_db()`.
+- `harness_lab_app.db` refuses a host connection to the default DB while compose `api` runs (`LabDatabaseInUse`).
+- `make improve` and `make ladder` now go through `LAB_PY`.
+
+Recovery: restart api and every worker, then check `deleted fds: 0` in each container.
+
+**How to apply:** never import the lab DB from host code without an explicit `HARNESS_LAB_DATABASE_URL`. A new `make` target that opens the DB uses `$(LAB_PY)`.
+
+## 2026-11-23 — Tune your local model and agent runs read two different server addresses
+
+`/local/tune` talks to the URL typed in step 2 (any of `host`, `host/v1`,
+`host/api`). Agent runs, the model chooser and `/api/models` read
+`LMSTUDIO_BASE_URL` / `OLLAMA_BASE_URL` from `.env` instead, which must end in
+`/v1` (`run_service` refuses otherwise). Nothing tied the two, so a model could be
+tuned on one host and run on another (seen 2026-11-23: qwen3-vl-8b tested on
+127.0.0.1, run refused against a LAN box without it). Since ADR-0099 a successful
+step-2 test writes the address in `/v1` form (PUT `/api/settings/env`, then
+`forgetModels()` to drop the chooser's module cache); the explicit-click version
+was rejected by the user the same day — the tested address must stick.
+Runs read `.env` at launch, so no restart. `localhost` is rewritten to
+`host.docker.internal` on all three paths (`make_server`, `_direct_endpoint`,
+`build_run_environment`), so `http://localhost:1234/v1` is a valid saved value.
+
+**How to apply:** any new entry point that launches a local-model run must check
+the same pair; never assume the address a page tested is the one a run will use.
+
+## 2026-11-23 — A bounded LM Studio reply may have no visible action
+
+The text gameplay fixture received an empty `content` with the entire output
+budget consumed (Gemma: 256 tokens; Qwen: 512). A successful HTTP completion is
+not proof that a valid action exists. Validate the returned JSON before stepping,
+retain token counts and raw visible replies, and keep the output budget in
+provenance. Native HTTP timeout causes also need preservation through the existing
+local-server wrapper, or a decision timeout is mislabeled as a generic provider
+failure. A delayed local HTTP test now guards that boundary.
+
 ## 2026-11-13 — The case assistant still drafted the cases ADR-0071 forbids
 
 - **A rule written for `task.yaml` did not reach the drafter.** ADR-0071 banned grading
@@ -3596,4 +3676,194 @@ to be closed by the worker. Give each attempt its own container name and staging
 dir: a fixed `run_id` lets a superseded attempt's cleanup delete the next one's
 session copy.
 
+## 2026-11-22 — A CLI with no flag to show its model can be read through a mock of its API (ADR-0096)
+
+Wiring `agy` (Antigravity CLI 1.5.14) without a real key: the docs gave the
+event names, but not what the fields mean, which tools it really calls, which
+files it loads, or which API model a slug calls. All of that came from pointing
+the official binary at a 30-line local mock of the Gemini API through its
+documented base-URL override (`GOOGLE_GEMINI_BASE_URL`) and reading the
+requests it sent. That showed:
+
+- **Token semantics:** with known `usageMetadata` in the mock, `input_tokens`
+  already excluded the cache and `output_tokens` included thinking.
+- **Slug → model:** taken from the request path (`/v1beta/models/<id>:…`);
+  no event names it.
+- **What was loaded:** the system prompt it sent showed the skills
+  (`.agents/skills` only, plus builtins under `$HOME`) and the rule files
+  (`AGENTS.md`, `GEMINI.md`, `.agents/rules/`).
+- **Real tool names on the wire:** `read_file`/`write_file`/`edit_file`.
+  `init.tools` lists different aliases.
+- **Failure shapes:** a mock that answers 403/404/429/500 with Google's error
+  body.
+
+**Traps found this way, none of them in the docs:**
+
+1. In headless mode a soft-denied tool **ends the turn with exit 0, SUCCESS
+   and no answer**, so a narrow allow list silently cuts an arm short and gets
+   scored as the model's work.
+2. `run_command` children inherit `GEMINI_API_KEY`, with no scrub option.
+3. `--sandbox` cannot start inside a container.
+4. The default model with a key is `gemini-3.1-pro-preview`.
+5. `agy models` never calls the API.
+
+**How to apply:** for any new agent CLI, run the official binary in a
+throwaway `python:3.11-slim` container, first with no credential, then with a
+fake key against a local mock of its provider API. Keep the captures as test
+fixtures (`tests/harness_lab_app/fixtures/agy/`). Probe the permission model
+in headless mode explicitly: "denied" may not mean "error". Check whether
+agent-run commands can read the credential (`${#VAR}` in a scripted
+`run_command`). Also check `/app/.env`, which every runner container can read
+through the repository bind; for an API-key harness it is now masked.
+
+## 2026-11-23 — A CLI's TTY-only sign-in can be driven in a container, and its URL is in the OSC 8 target (ADR-0097)
+
+- **Context.** The operator wanted `antigravity_cli` on their own Google AI Pro
+  plan, as codex works. `agy` 1.5.14 has no `login` subcommand. Its sign-in
+  appears only when it runs on a TTY with no saved session.
+- **How it was driven.** A stdlib helper (`scripts/agy_login.py`) runs `agy`
+  under `pty.fork()`, presses Enter on the menu, and publishes the URL. It then
+  types the code the operator pastes in the UI.
+- **Facts found by experiment, not docs** (empty container, no account):
+  - The interactive sign-in has no wait limit; `-p` print mode gives up after
+    60 s.
+  - The URL is an OSC 8 terminal hyperlink. The visible text is wrapped to the
+    screen width, and chunked reads split the escape sequences. Read the URL
+    from the hyperlink *target* in the raw bytes. Cleaning the screen first
+    gave a URL with glued, duplicated parameters.
+  - With no D-Bus, the token goes to a file. `strace` of a fresh start named
+    the two files agy reads: `~/.gemini/antigravity-cli/antigravity-oauth-token`
+    and `~/.config/antigravity/credential-user-scope`. Grepping the binary
+    found neither, because the name is built at runtime.
+  - A wrong code prints `token exchange failed: oauth2: "invalid_grant"`, which
+    gives a cheap end-to-end test with no account.
+- **Traps hit while doing it:**
+  - **A case image built FROM the runner keeps its old CLIs.** The Godot image
+    predated agy, so the first real run failed with "CLI not found on PATH"
+    (opencity3d-v1-K-003). Preflight now reads each case image's CLI labels.
+  - **Tests read `~/.harness-lab/auth` unless isolated.** One test failed once
+    the operator had signed in. An autouse fixture in `tests/harness_lab_app/
+    conftest.py` now points `HARNESS_LAB_AUTH_DIR` at a temporary directory.
+  - **`npx prettier --write` on a frontend file rewrote all of it** (2 → 4
+    spaces, +2,400 lines). The frontend has no prettier config; never run it
+    over a whole file.
+- **Review findings worth remembering:**
+  - A per-run credential copy under `data/runs/<id>/` must be excluded from
+    the artifact index and from `make backup`.
+  - Its write-back must be bound to the sign-in generation it was copied
+    from.
+- **How to apply.** For a CLI with a browser-only sign-in, drive its own login
+  on a pty in a lab container. Use `strace` to find what it stores and keep only
+  that.
+
 <!-- Add new learnings above this line -->
+
+## 2026-11-21 — Git run from a subfolder of another repo, and an agent's .git, both lie or bite (ADR-0095)
+
+- `git apply --numstat` (and any git command that resolves paths) run with a cwd
+  inside `data/runs/<id>/` — a subfolder of the lab's own repository — treats
+  patch paths as relative to that subfolder and silently drops every one: an
+  empty file list, exit 0. Same family as the 2026-10-21 `git -C <dir>` entry.
+  Unit tests on `tmp_path` passed because tmp is not inside a repo; the first
+  live run showed `files_changed=None`. Run repo-independent git (numstat) in a
+  fresh empty dir with `GIT_CEILING_DIRECTORIES`, and test fixtures nested
+  inside a repo, the layout production has.
+- A patch is bytes: `subprocess.run(..., text=True)` turns CRLF into LF and dies
+  on Latin-1, so a Windows file or a legacy source yields a patch `git apply`
+  rejects (or a crash that skips cleanup). Never decode a diff you will apply.
+- An agent's workspace `.git/config` is attacker-controlled: `core.fsmonitor`,
+  a `filter.<x>.clean` + `.gitattributes`, or `diff.external` run on `git add`
+  / `git diff` in whatever process touches it (the worker holds the docker
+  socket). Build such diffs inside the runner container, and run git hardened
+  (`adhoc_git.git_untrusted`: GIT_CONFIG_NOSYSTEM, safe overrides via
+  GIT_CONFIG_COUNT, every filter name overridden, `include` refused).
+- A grep for the provisioning commit's subject is defeated by `git commit
+  --amend` (same subject, now containing the agent's work → empty patch). Record
+  the SHA before the agent starts.
+- `git apply -R --check` passes when the operator edited a hunk far from the
+  applied one; undo then silently reverts part of a file they changed. Store
+  per-file hashes at apply and compare on undo.
+- docker-py `containers.run(..., remove=True)` loses stdout on a non-zero exit;
+  run detached, `wait`, read `logs`, then remove.
+- A source edit is not a deploy (2026-09-10) bit again: the UI hot-reloaded the
+  new pages while the API answered 404 for 14 h-old code. `docker compose up -d`
+  recreates only services whose config changed; `restart api` for code.
+- Deleting an ad hoc run's workspace "to save disk" the moment its patch
+  existed blinded the sandbox, the LLM audit (reads steps/, diff.patch,
+  metadata, usage, prompt) and attribution (reads steps/). Keep the whole run
+  dir until the operator decides; the measurement is in the DB from the start.
+  Attribution must be indexed *after* finalization, not by the generic
+  post-run hook, which ran first.
+- Anything placed in a target clone *after* the provisioning commit is read as
+  the agent's work by every diff (judge, audit, ad hoc change.patch). The
+  `native` arm's staged skill was copied after it until 2026-11-21; all
+  in-target projections now go through the provisioning hook. For ad hoc runs
+  the projected paths are also excluded from change.patch by name
+  (`harness_paths.json`), because an agent may edit a projected skill.
+- `metadata.json` skills_bundle/subagents were read from the lab root for every
+  condition, so a `native` run "had" the lab's 6 subagents and the audit graded
+  each "no evidence". In-target runs now read the catalog from the workspace.
+
+## 2026-11-23 — `up --build` on services that share one image tag races itself
+
+- The three workers inherit one `build:` and one `image: harness-lab-worker:latest`.
+  `docker compose up -d --build api worker worker-parallel worker-interactive`
+  built that tag three times in parallel (Compose v2.40, containerd snapshotter),
+  and the second export failed with `image "docker.io/library/harness-lab-worker:latest":
+  already exists`, so `make app-up` stopped with the stack down. It had worked
+  for a week because a warm cache made the three exports rarely overlap.
+- `app-up`/`app-up-prod` now `build` each image once (`api worker frontend[-prod]`)
+  and `up -d` without `--build`; `test_app_up_builds_a_shared_image_once` keeps
+  it that way. Do not "fix" it with `build: !reset` in the compose file:
+  `test_deploy_compose.py` reads it with `yaml.safe_load`, which rejects the tag.
+- A Docker cleanup that frees space also deletes `harness-lab-runner-godot`
+  (not built by `app-up`); the 3D cases then need `make images-3d` again.
+
+## 2026-11-23 — A killed ablation run leaves the lab's skill views ablated until the worker heals them
+
+- `bench_run.py` restored the full skill views from `atexit`. A stalled run is
+  ended with SIGKILL (exit 137), and `atexit` never runs, so chess3d-v1-K-016
+  (antigravity_cli, minimal profile) left `.agents/skills` (31 files),
+  CLAUDE.md, AGENTS.md, GEMINI.md, OPENCODE.md and copilot-instructions at the
+  ablated set. The "restore at the next run's start" heal came too late: a
+  commit made in between carried 5.6k deleted lines, and only `make ci`'s
+  `check-sync` in the pre-push hook stopped it.
+- The worker now runs `skills_sync sync` (`tasks._heal_ablated_tree`) after
+  every run that held the tree exclusively, before releasing the lease; a
+  failure leaves a run event naming `make sync-skills`.
+- When `git status` shows `.agents/skills/*` deleted and the CLAUDE.md skill
+  list trimmed, check for a running or just-killed ablation before treating it
+  as a change: `make sync-skills` restores it byte for byte.
+
+
+### Fixed gameplay builds and Docker verification (2026-11-24)
+
+- API/worker `/app` source mounts do not make a game build portable. Bake the
+  shared executable rules and compiled browser assets into the dedicated runtime;
+  proxy static assets only and use internal HTTP sessions for scored re-simulation.
+- Timeout/provider-error recordings intentionally have no numerical game metrics.
+  Result UIs must distinguish absent metrics from a measured zero/DNF.
+- Coplanar island cylinders produce terrain flicker even when a render smoke has
+  no JS errors. Review actual headless screenshots, not only process exit status.
+- Replays need the engine fingerprint as well as a human version string. A mismatch
+  should fail closed rather than silently compare different rules (ADR-0100).
+
+## 2026-12-03 — Vision capture and deployment
+
+- A fixed trusted renderer fits a 512 MiB container with one CPU and a 256 MiB
+  temporary mount. Use 192 PIDs: a 128-PID limit can prevent healthcheck process
+  creation while Chromium is healthy. Do not share this service with arbitrary
+  browser/agent content.
+- Quote Compose flow-list tmpfs values containing commas. An unquoted
+  `/tmp:rw,nosuid,size=256m` becomes three mounts and Docker rejects `nosuid`.
+- An opaque model instance ID can survive reload; compare served settings and
+  model facts as well as the ID. Archive the rendered frame before inference so
+  provider failures retain inspectable visual evidence.
+
+## 2026-12-04 — Human input clock and recording cadence
+
+- Use callback-execution `performance.now()` consistently for keyboard edges,
+  resets and fixed-step accumulation. Shared rAF timestamps may predate a reset.
+- Responsive human traces use one tick per action and can reach 14.6 MB at
+  7200 actions. Keep their cadence explicit; mixed-cadence ghosts are visual
+  comparisons, not matched benchmark evidence.

@@ -18,12 +18,45 @@ x-logging: &logging
       max-file: "5"
 
 services:
+  game-runtime:
+    <<: [*restart, *logging]
+    build:
+      context: .
+      dockerfile: Dockerfile.game-runtime
+    image: harness-lab-game-runtime:latest
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    cpus: 1.0
+    pids_limit: 32
+    expose: ["8080"]
+
+  capture:
+    <<: [*restart, *logging]
+    profiles: [vision]
+    build:
+      context: .
+      dockerfile: Dockerfile.capture
+    image: harness-lab-capture:latest
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 192
+    tmpfs: ['/tmp:rw,nosuid,size=256m']
+    expose: ["8080"]
+
   api:
     <<: [*restart, *logging]
     build:
       context: .
       dockerfile: Dockerfile.api
     environment:
+      HARNESS_LAB_GAMEPLAY_RUNTIME_URL: http://game-runtime:8080
+      HARNESS_LAB_CAPTURE_URL: http://capture:8080
       HARNESS_LAB_REPO_ROOT: /app
       HARNESS_LAB_DATABASE_URL: sqlite:////app/data/app/harness_lab.db
       HARNESS_LAB_RUNNER_PYTHON: /opt/venv/bin/python
@@ -73,6 +106,8 @@ services:
       # is already taken sets HARNESS_LAB_API_PORT and nothing else moves.
       - "${HARNESS_LAB_API_BIND_ADDR:-127.0.0.1}:${HARNESS_LAB_API_PORT:-8009}:8008"
     depends_on:
+      game-runtime:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -116,6 +151,8 @@ services:
         "runs@%h",
       ]
     environment:
+      HARNESS_LAB_GAMEPLAY_RUNTIME_URL: http://game-runtime:8080
+      HARNESS_LAB_CAPTURE_URL: http://capture:8080
       HARNESS_LAB_REPO_ROOT: /app
       HARNESS_LAB_DATABASE_URL: sqlite:////app/data/app/harness_lab.db
       HARNESS_LAB_RUNNER_PYTHON: /opt/venv/bin/python
@@ -125,6 +162,11 @@ services:
       # Host path of the repo: runner containers are siblings created through
       # the host daemon, so their bind mounts must use host paths.
       HARNESS_LAB_HOST_REPO_ROOT: ${PWD}
+      # Host path of the local sources root (ADR-0095). The worker never mounts
+      # it; it only names one folder under it to the host daemon, for the
+      # one-shot container that applies an approved ad hoc change. Same value as
+      # the API's, so a folder picked there is the folder written here.
+      HARNESS_LAB_HOST_LOCAL_SOURCES_ROOT: ${HARNESS_LAB_LOCAL_SOURCES_DIR:-${PWD}/..}
       # Subscription sessions of the codex/gemini CLIs (ADR-0094), one
       # directory per provider, outside the repository. A run never mounts the
       # store: the worker copies the run's own credential into
@@ -139,6 +181,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${HARNESS_LAB_AUTH_DIR:-${HOME}/.harness-lab/auth}:/harness-auth
     depends_on:
+      game-runtime:
+        condition: service_healthy
       redis:
         condition: service_healthy
 

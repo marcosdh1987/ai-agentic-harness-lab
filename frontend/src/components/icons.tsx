@@ -85,6 +85,14 @@ export const IconRepo = (p: IconProps) => (
   </Svg>
 );
 
+/** A laptop: a model running on the operator's own machine, offline. */
+export const IconLaptop = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9" />
+    <path d="M2.5 16h19l-1.2 2.4a1 1 0 0 1-.9.6H4.6a1 1 0 0 1-.9-.6z" />
+  </Svg>
+);
+
 export const IconPuzzle = (p: IconProps) => (
   <Svg {...p}>
     <path d="M9 4a2 2 0 1 1 4 0v1h3a1 1 0 0 1 1 1v3h1a2 2 0 1 1 0 4h-1v3a1 1 0 0 1-1 1h-3v-1a2 2 0 1 0-4 0v1H6a1 1 0 0 1-1-1v-3H4a2 2 0 1 1 0-4h1V6a1 1 0 0 1 1-1h3z" />
@@ -257,5 +265,34 @@ export const IconCpu = (p: IconProps) => (
   <Svg {...p}>
     <rect height="10" rx="1.5" width="10" x="7" y="7" />
     <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M4.5 19.5l2-2M17.5 6.5l2-2" />
+  </Svg>
+);
+
+/** A checklist: one real task on the operator's own repository, run to a verdict. */
+export const IconChecklist = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 6h11" />
+    <path d="M9 12h11" />
+    <path d="M9 18h11" />
+    <path d="m4 6 1 1 2-2" />
+    <path d="m4 12 1 1 2-2" />
+    <path d="m4 18 1 1 2-2" />
+  </Svg>
+);
+
+/** A star; `filled` marks something kept (an ad hoc task the operator keeps). */
+export const IconStar = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
+  <Svg {...p} fill={filled ? "currentColor" : "none"}>
+    <path d="M12 2.5l2.9 5.9 6.6 1-4.8 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.5 9.4l6.6-1z" />
+  </Svg>
+);
+
+export const IconTrash = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 6h18" />
+    <path d="M8 6V4h8v2" />
+    <path d="M19 6l-1 14H6L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
   </Svg>
 );

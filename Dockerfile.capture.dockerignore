@@ -1,0 +1,13 @@
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/gameplay.html
+!frontend/capture.html
+!frontend/vite.game.config.ts
+!frontend/src/
+!frontend/src/**
+!capture-runtime/
+!capture-runtime/package.json
+!capture-runtime/package-lock.json
+!capture-runtime/server.mjs

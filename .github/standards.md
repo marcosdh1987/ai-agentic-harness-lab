@@ -51,6 +51,23 @@ For complex LLM prompts, prefer structured XML-like sections:
 - `<context>`
 - `<instructions>`
 
+## Tool Selection and Shared Usage Budget
+
+- Prefer purpose-built tools, APIs and CLIs over desktop/browser control. Use
+  `gh` for GitHub PR descriptions, comments, reviews, status checks and other
+  supported operations; use Git for repository operations.
+- Desktop control is reserved for work that requires the UI, such as inspecting
+  rendered game/camera behavior or a required manual authentication step. Do not
+  edit GitHub PRs through the desktop when `gh` supports the operation.
+- Verify the authenticated account before remote mutations. For this contribution
+  workflow use `mmerino-xmartlabs`; never fall back to the Sephora token. Missing
+  CLI authentication is a concrete blocker to resolve, not a reason to switch to
+  desktop editing or the wrong account. Do not expose tokens in output.
+- The operator's five-hour Codex allowance is limited and shared. Keep reads,
+  tool output and progress updates focused; batch independent checks and avoid
+  repeating completed investigation. Preserve enough capacity for validation,
+  review, publication and a useful handoff.
+
 ## Authorship
 
 The developer is the sole author of every commit and pull request. AI agents

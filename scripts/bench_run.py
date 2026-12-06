@@ -171,14 +171,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--harness",
         default=None,
-        choices=["opencode", "codex", "claude", "gemini"],
+        choices=["opencode", "codex", "claude", "gemini", "antigravity_cli"],
         help=f"Agent CLI that drives the run (default: {DEFAULT_HARNESS}). All harnesses (opencode, codex, "
-        "claude, gemini) run inside the Docker runner under `make app-up`; claude "
+        "claude, gemini, antigravity_cli) run inside the Docker runner under `make app-up`; claude "
         "auth comes from .env (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY), "
         "codex and gemini use their own subscription login kept per provider in "
-        "HARNESS_LAB_AUTH_DIR (`make auth-codex` / `make auth-gemini`). Host mode "
-        "(`make app-host`, subprocess backend) is an alternative. See "
-        "docs/harness-adapters.md.",
+        "HARNESS_LAB_AUTH_DIR (`make auth-codex` / `make auth-gemini`), "
+        "antigravity_cli uses the Gemini API key configured in System → Agent "
+        "CLIs (Docker only). Host mode (`make app-host`, subprocess backend) is "
+        "an alternative for the others. See docs/harness-adapters.md.",
     )
     p.add_argument(
         "--score-mode",
@@ -318,6 +319,15 @@ _CAUSE_MARKERS = (
     "RESOURCE_EXHAUSTED",
     "model_not_supported",
     "not supported when using Codex with a ChatGPT account",
+    # antigravity_cli (agy on a Gemini API key): the Gemini API's own status
+    # words, as agy prints them in its `result.error` (agy 1.5.14).
+    "API_KEY_INVALID",
+    "PERMISSION_DENIED",
+    "INVALID_ARGUMENT",
+    "NOT_FOUND",
+    "DEADLINE_EXCEEDED",
+    "is not recognized as a known model",
+    "network issue connecting to the server",
 )
 _CAUSE_MAX = 300
 
@@ -337,6 +347,20 @@ _GEMINI_EXIT_CAUSES = {
     42: "Cause: gemini rejected its input (invalid prompt or arguments)",
     53: "Cause: gemini turn limit exceeded",
 }
+
+
+# agy writes a fatal setup error to stderr only, with no JSON (exit 1): the
+# runner merges stderr into the step log, so the sentence is matched there.
+_AGY_SETUP_CAUSES = (
+    (
+        "GEMINI_API_KEY environment variable is not set",
+        "Cause: antigravity_cli has no Gemini API key — configure it in System → Agent CLIs",
+    ),
+    (
+        "is not recognized as a known model",
+        "Cause: antigravity_cli does not know this model slug — pick one `agy models` lists",
+    ),
+)
 
 
 def harness_error_cause(
@@ -360,6 +384,10 @@ def harness_error_cause(
     if not line:
         if harness == "gemini" and exit_code in _GEMINI_EXIT_CAUSES:
             return _GEMINI_EXIT_CAUSES[exit_code]
+        if harness == "antigravity_cli":
+            for marker, cause in _AGY_SETUP_CAUSES:
+                if marker in text:
+                    return cause
         return None
     code = next((marker for marker in _CAUSE_MARKERS if _has_marker(line, marker)), "")
     message = ""
@@ -381,12 +409,26 @@ def extract_cell_id(run_id: str) -> str:
     return parts[2] if len(parts) >= 4 else "?"
 
 
-def discover_skills() -> list[str]:
+def discover_skills(root: Path | None = None) -> list[str]:
+    """Skill directories visible from ``root`` (the lab root by default).
+
+    An in-target run passes its workspace: the agent's cwd is the clone, so the
+    catalog it could open is the clone's, not the lab's. Reading the lab here
+    for a `native` run listed 25 skills an agent with no harness never saw.
+    """
+    base = root or REPO_ROOT
     candidates = [
-        REPO_ROOT / ".opencode" / "skills",
-        REPO_ROOT / ".claude" / "skills",
-        REPO_ROOT / ".github" / "skills",
+        base / ".opencode" / "skills",
+        base / ".claude" / "skills",
+        base / ".github" / "skills",
     ]
+    if root is not None:
+        # Every native view a CLI auto-loads from its cwd (adapters/registry.toml).
+        candidates += [
+            base / ".agents" / "skills",
+            base / ".codex" / "skills",
+            base / ".gemini" / "skills",
+        ]
     found: list[str] = []
     for d in candidates:
         if d.is_dir():
@@ -408,6 +450,9 @@ def discover_skills() -> list[str]:
 # ---------------------------------------------------------------------------
 
 SKILLS_STAGING_DIR = REPO_ROOT / "data" / "skills_staging"
+# Workspace paths the lab's harness occupies in an in-target run, written next
+# to the run's other files (ADR-0095): the ad hoc change leaves them out.
+HARNESS_PATHS_FILE = "harness_paths.json"
 
 
 def _require_masked_lab_root() -> None:
@@ -547,6 +592,18 @@ def apply_skill_views(skills: list) -> None:
             render_tool(REPO_ROOT, registry, tool, skills=skills)
 
 
+# The adapter-registry tool whose files a harness reads, where the two names
+# differ. agy reads `.agents/skills` + `.agents/rules/` — the registry's
+# `antigravity` tool (the IDE's), which is what an `injected` antigravity_cli
+# arm must get projected. Every other harness id is its own tool id.
+_REGISTRY_TOOL_FOR_HARNESS = {"antigravity_cli": "antigravity"}
+
+
+def registry_tool_id(harness: str) -> str:
+    """The ``adapters/registry.toml`` tool id a harness's projection uses."""
+    return _REGISTRY_TOOL_FOR_HARNESS.get(harness, harness)
+
+
 def add_skills_to_native(workspace: Path, skills: list, tool_id: str) -> dict:
     """Put named skills inside a `native` workspace, changing nothing else.
 
@@ -572,7 +629,37 @@ def add_skills_to_native(workspace: Path, skills: list, tool_id: str) -> dict:
         placed = sorted(add_skills(workspace, tool, skills))
     if placed:
         print(f"  ✓ Skills added to the native workspace: {', '.join(placed)}")
-    return {"mode": "native_skills", "tool": tool_id, "skills": placed}
+    return {
+        "mode": "native_skills",
+        "tool": tool_id,
+        "skills": placed,
+        "paths": harness_paths(registry, tool_id, placed),
+    }
+
+
+def harness_paths(
+    registry: object,
+    tool_id: str,
+    skills: list[str],
+    files_written: list[str] = (),  # type: ignore[assignment]
+    agents: int = 0,
+) -> list[str]:
+    """Workspace paths a projection wrote, relative to the workspace root.
+
+    Recorded so an ad hoc change can leave them out (ADR-0095): they are the
+    lab's harness, not the operator's code. A skill is its directory; agents
+    are their whole native directory, which the projection owns once it
+    writes there.
+    """
+    paths = {str(path).strip("/") for path in files_written if str(path).strip("/")}
+    for tool in getattr(registry, "tools", ()):
+        if tool.id != tool_id:
+            continue
+        if tool.native_skills_dir:
+            paths.update(f"{tool.native_skills_dir}/{name}" for name in skills)
+        if agents and tool.native_agents_dir:
+            paths.add(tool.native_agents_dir)
+    return sorted(paths)
 
 
 def inject_harness(
@@ -631,6 +718,16 @@ def inject_harness(
         "agents": result.agents,
         "files_written": sorted(result.files_written),
         "collisions": sorted(result.collisions),
+        "paths": harness_paths(
+            registry,
+            tool_id,
+            sorted(result.skills),
+            # A displaced file of the repo's own is kept as *.native.bak in the
+            # clone; it is the lab's doing, so it stays out of the change too.
+            sorted(result.files_written)
+            + [f"{path}.native.bak" for path in result.collisions],
+            result.agents,
+        ),
     }
 
 
@@ -776,11 +873,26 @@ def staged_skill_hashes(extra: list[str]) -> dict[str, str]:
     return out
 
 
-def discover_subagents() -> list[str]:
-    d = REPO_ROOT / ".github" / "agents"
-    if not d.is_dir():
-        return []
-    return sorted(p.stem for p in d.glob("*.md") if p.stem != "README")
+def discover_subagents(root: Path | None = None) -> list[str]:
+    """Subagents visible from ``root`` (the lab root by default).
+
+    In the lab, the governed source ``.github/agents/`` is the catalog. In a
+    target workspace the native agent views count too (``.claude/agents``,
+    ``.opencode/agents``, ``.codex/agents``): that is where a projected harness
+    puts them and where a team keeps its own.
+    """
+    base = root or REPO_ROOT
+    dirs = [base / ".github" / "agents"]
+    if root is not None:
+        dirs += [base / ".claude" / "agents", base / ".opencode" / "agents"]
+    found: set[str] = set()
+    for d in dirs:
+        if d.is_dir():
+            found.update(p.stem for p in d.glob("*.md") if p.stem != "README")
+    codex = base / ".codex" / "agents"
+    if root is not None and codex.is_dir():
+        found.update(p.stem for p in codex.glob("*.toml"))
+    return sorted(found)
 
 
 def agent_workspace_path(run_id: str) -> str:
@@ -1470,6 +1582,7 @@ def write_metadata(
     harness_source: str = "",
     harness_root: Path | None = None,
     harness_projection: dict | None = None,
+    case_language: str = "",
 ) -> Path:
     meta = {
         "project": "ai-sdlc-lab",
@@ -1485,6 +1598,9 @@ def write_metadata(
         "executor_model": args.executor_model,
         # Requested reasoning effort (ADR-0081); "" = the CLI's own default.
         "executor_effort": getattr(args, "executor_effort", "") or "",
+        # The interview language, as the worker resolved it into the case spec
+        # (ADR-0105); "" for a case with one language.
+        "case_language": case_language,
         # The CLI that drove the run, as it reported itself, and the isolation
         # its commands ran under (ADR-0094): "workspace-write"/"seatbelt" for
         # the CLI's own sandbox on the host, "container" when the per-run
@@ -1502,13 +1618,19 @@ def write_metadata(
         # A bare run has no catalog and no subagents whatever the masked tree
         # happens to look like from here (ADR-0049): stating it explicitly keeps
         # the record right even if the masks were ever misconfigured.
-        "skills_bundle": [] if harness_source == "bare" else discover_skills(),
+        # An in-target run reads its catalog from the workspace it ran in
+        # (``harness_root``), so a `native` arm with no harness lists nothing.
+        "skills_bundle": []
+        if harness_source == "bare"
+        else discover_skills(harness_root),
         "skills_disabled": sorted(set(getattr(args, "disable_skill", []) or [])),
         "skills_experimental": sorted(set(getattr(args, "extra_skill", []) or [])),
         # Skills the prompt told the agent to invoke (ADR-0041). Part of the
         # arm, so it also enters the condition hash below.
         "skills_invoke": sorted(set(getattr(args, "invoke_skill", []) or [])),
-        "subagents": [] if harness_source == "bare" else discover_subagents(),
+        "subagents": []
+        if harness_source == "bare"
+        else discover_subagents(harness_root),
         "base_commit": task.get("base_commit", ""),
         "workspace": f"workspace/{args.run}",
         # Which external repository this run worked in, if any (ADR-0029).
@@ -1529,6 +1651,11 @@ def write_metadata(
             w.as_dict() for w in detected_context_windows(run_models(args))
         ],
     }
+    # The staged skills' trees as this run materialized them, hashed once and
+    # recorded: the lab labels a run with the version it actually ran, not the
+    # one staged when it was queued (ADR-0100).
+    extra_hashes = staged_skill_hashes(list(getattr(args, "extra_skill", []) or []))
+    meta["skills_extra_hashes"] = extra_hashes
     # Add the hashable trial condition manifest (condition_hash, harness
     # fingerprint, model condition, prompt/case hashes). Best-effort: if
     # provenance can't be computed the base metadata is still written.
@@ -1546,15 +1673,14 @@ def write_metadata(
         harness_source=harness_source,
         harness_root=harness_root,
         harness_projection=harness_projection,
-        skills_extra_hashes=staged_skill_hashes(
-            list(getattr(args, "extra_skill", []) or [])
-        ),
+        skills_extra_hashes=extra_hashes,
         skills_extra_hash_algo=STAGED_SKILL_HASH_ALGO,
         gateway_overlay_hash=apply_gateway_overlay(
             direct_models(args), run_models(args)
         ),
         skills_invoke=tuple(meta["skills_invoke"]),
         executor_effort=meta["executor_effort"],
+        case_language=case_language,
     )
     path = out_dir / "metadata.json"
     path.write_text(json.dumps(meta, indent=2))
@@ -1698,6 +1824,7 @@ def finalize_workspace(out_dir: Path, workspace: Path, run_id: str) -> int:
         )
 
     diff_lines = write_diff_patch(out_dir, dest)
+    write_adhoc_change_patch(out_dir, dest, run_id)
 
     shutil.rmtree(workspace)
     if WORKSPACE_ROOT.exists() and not any(WORKSPACE_ROOT.iterdir()):
@@ -1735,6 +1862,37 @@ def _diffable_copy(dest: Path, into: Path) -> Path:
         ignore=lambda _dir, names: [n for n in names if n in DIFF_EXCLUDED_DIRS],
     )
     return into
+
+
+def write_adhoc_change_patch(out_dir: Path, dest: Path, run_id: str) -> None:
+    """The applicable change of an ad hoc run, built where the agent ran (ADR-0095).
+
+    Here, inside the runner container, and before the worker validates the
+    archive: the agent controlled this repository's ``.git/config``, so git runs
+    on it hardened and only in the sandbox the agent already had; and nothing
+    the lab's own validation writes can end up in the operator's repository.
+    """
+    if not run_id.startswith("adhoc-") or not (dest / ".git").exists():
+        return
+    try:
+        spec = json.loads((out_dir / "case_spec.json").read_text())
+    except (OSError, ValueError):
+        print("  ⚠️  ad hoc run without case_spec.json — no change.patch.")
+        return
+    base_commit = str((spec.get("target") or {}).get("commit") or "")
+    recorded = out_dir / "provisioned_commit.txt"
+    diff_from = recorded.read_text().strip() if recorded.exists() else ""
+    from harness_lab_app import adhoc_git
+
+    harness = adhoc_git.read_harness_paths(out_dir)
+    try:
+        patch = adhoc_git.build_change_patch(dest, base_commit, diff_from, harness)
+    except adhoc_git.AdhocGitError as exc:
+        (out_dir / "change.error.txt").write_text(f"{exc}\n")
+        print(f"  ❌ change.patch not written: {exc}")
+        return
+    (out_dir / "change.patch").write_bytes(patch)
+    print(f"  change.patch: {len(patch)} bytes (ad hoc, applicable)")
 
 
 def write_diff_patch(out_dir: Path, dest: Path) -> int:
@@ -1777,6 +1935,15 @@ def write_diff_patch(out_dir: Path, dest: Path) -> int:
         diff_ref = provisioned or "HEAD"
         result = _run_git(["git", "-C", str(dest), "diff", diff_ref], cwd=REPO_ROOT)
     else:
+        # Diff against what the lab seeded, not against nothing: a starter's
+        # files are the case's, not the agent's. racing-play-v1-K-001 reported
+        # 1935 changed lines over 8 files, most of them the `race` tool and the
+        # engine copy it was handed; only drive.mjs and its log were its own.
+        try:
+            starter = starter_source(_load_case_spec(out_dir))
+        except ValueError:
+            starter = None
+        #
         # Diff the archive against an empty directory, NOT against /dev/null.
         # `git diff --no-index /dev/null <dir>` looks like it means "everything
         # is new" but git pairs the basename and dies with
@@ -1790,11 +1957,17 @@ def write_diff_patch(out_dir: Path, dest: Path) -> int:
             tempfile.TemporaryDirectory() as scratch,
         ):
             code = _diffable_copy(dest, Path(scratch) / dest.name)
+            base = Path(empty)
+            if starter is not None:
+                base = Path(scratch) / "starter"
+                _copy_starter(starter, base)
             result = _run_git(
-                ["git", "diff", "--no-index", empty, str(code)], cwd=REPO_ROOT
+                ["git", "diff", "--no-index", str(base), str(code)], cwd=REPO_ROOT
             )
-        # The copy's path appears in the patch headers; name the archive instead.
+        # The copies' paths appear in the patch headers; name the archive instead.
         result.stdout = result.stdout.replace(str(code), str(dest))
+        if starter is not None:
+            result.stdout = result.stdout.replace(str(base), str(dest))
     diff_path.write_text(result.stdout)
     diff_lines = result.stdout.count("\n")
     print(f"  diff.patch: {diff_lines} lines")
@@ -1816,6 +1989,17 @@ def _load_case_spec(out_dir: Path) -> dict | None:
     except (json.JSONDecodeError, OSError):
         return None
     return spec if isinstance(spec, dict) else None
+
+
+def spec_language(spec: dict | None) -> str:
+    """The interview language the worker resolved for this run (ADR-0105).
+
+    ``""`` when the case has one language, or when no spec was staged. The
+    starter of that language is already the spec's ``starter_dir``, so seeding
+    and the diff against the starter need nothing from this.
+    """
+    language = (spec or {}).get("language")
+    return language if isinstance(language, str) else ""
 
 
 def spec_provisions_repo(spec: dict | None) -> bool:
@@ -1951,12 +2135,55 @@ def _provision_git_target(
         ],
         cwd=REPO_ROOT,
     )
+    # Recorded before the agent starts (ADR-0095): an agent can amend or reword
+    # this commit, but not change what was written about it beforehand. The ad
+    # hoc patch is diffed against exactly this SHA.
+    provisioned_sha = _run_git(
+        ["git", "-C", str(workspace), "rev-parse", "HEAD"], cwd=REPO_ROOT
+    ).stdout.strip()
+    run_data_dir = DATA_DIR / workspace.name
+    if provisioned_sha and run_data_dir.is_dir():
+        (run_data_dir / "provisioned_commit.txt").write_text(provisioned_sha + "\n")
     print(f"  ✓ Target {target_id} provisioned at {commit[:10]}.")
 
 
 def report_deliverable(spec: dict | None) -> bool:
     """Whether the case is measured on one handed-in report (ADR-0087)."""
     return str((spec or {}).get("deliverable") or "").strip().lower() == "report"
+
+
+def starter_source(spec: dict | None) -> Path | None:
+    """The case's starter directory, or None when the case declares none.
+
+    Raises ``ValueError`` for a ``starter_dir`` outside ``benchmarks/`` or one
+    that does not exist: the spec is a file the worker writes, and a path
+    outside the corpus would copy host files into a run.
+    """
+    starter = str((spec or {}).get("starter_dir") or "").strip()
+    if not starter:
+        return None
+    root = (REPO_ROOT / "benchmarks").resolve()
+    source = (REPO_ROOT / starter).resolve()
+    if Path(starter).is_absolute() or root not in source.parents:
+        raise ValueError(
+            f"starter_dir '{starter}' is not inside benchmarks/; refusing to seed."
+        )
+    if not source.is_dir():
+        raise ValueError(f"starter_dir '{starter}' does not exist.")
+    return source
+
+
+def _copy_starter(source: Path, into: Path) -> int:
+    """Copy a starter's regular files into ``into``; symlinks are skipped."""
+    copied = 0
+    for path in sorted(source.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        target = into / path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+        copied += 1
+    return copied
 
 
 def seed_workspace(workspace: Path, spec: dict | None) -> int:
@@ -1971,28 +2198,16 @@ def seed_workspace(workspace: Path, spec: dict | None) -> int:
     files (a resumed or continued run) is left alone. Returns the number of
     files copied.
     """
-    starter = str((spec or {}).get("starter_dir") or "").strip()
-    if not starter:
+    try:
+        source = starter_source(spec)
+    except ValueError as exc:
+        sys.exit(f"❌ {exc}")
+    if source is None:
         return 0
-    root = (REPO_ROOT / "benchmarks").resolve()
-    source = (REPO_ROOT / starter).resolve()
-    if Path(starter).is_absolute() or root not in source.parents:
-        sys.exit(
-            f"❌ starter_dir '{starter}' is not inside benchmarks/; refusing to seed."
-        )
-    if not source.is_dir():
-        sys.exit(f"❌ starter_dir '{starter}' does not exist.")
     if workspace.exists() and any(workspace.iterdir()):
         return 0
     workspace.mkdir(parents=True, exist_ok=True)
-    copied = 0
-    for path in sorted(source.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        target = workspace / path.relative_to(source)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target)
-        copied += 1
+    copied = _copy_starter(source, workspace)
     print(f"  Seeded workspace/{workspace.name}/ with {copied} starter file(s).")
     return copied
 
@@ -2148,7 +2363,13 @@ def _native_model(model: str | None) -> str | None:
 
 # Harnesses whose CLI takes the prompt on stdin (the `-` / empty `-p` forms):
 # a case prompt can be tens of KB, and argv has a limit stdin does not.
-STDIN_PROMPT_HARNESSES = frozenset({"codex", "gemini"})
+# antigravity_cli reads it as one `--input-format stream-json` message
+# (:func:`agy_stdin_message`): `agy -p ""` refuses an empty prompt, and argv
+# fails at ~150 KB (verified, agy 1.5.14).
+STDIN_PROMPT_HARNESSES = frozenset({"codex", "gemini", "antigravity_cli"})
+
+# Harnesses that run on a subscription's quota (cost unknown, never 0).
+SUBSCRIPTION_PROMPT_HARNESSES = frozenset({"codex", "gemini"})
 
 # Codex's `workspace-write` sandbox needs bubblewrap to create a namespace, and
 # the runner container cannot (verified on harness-lab-runner, codex-cli
@@ -2178,6 +2399,11 @@ def harness_sandbox(harness: str, *, in_container: bool | None = None) -> str:
         return CODEX_SANDBOX_CONTAINER if container else CODEX_SANDBOX_HOST
     if harness == "gemini":
         return CODEX_SANDBOX_CONTAINER if container else "seatbelt"
+    if harness == "antigravity_cli":
+        # Docker only (the preflight refuses the host lane): agy's own
+        # `--sandbox` cannot start in the runner (`fork/exec … operation not
+        # permitted`), so the per-run container is the sandbox.
+        return CODEX_SANDBOX_CONTAINER if container else "none"
     if harness == "claude" and container:
         return CODEX_SANDBOX_CONTAINER
     return ""
@@ -2190,11 +2416,17 @@ def harness_cli_version(harness: str) -> str:
     Recorded in metadata.json so a run names the instrument that drove it
     (ADR-0073). opencode's version is already in the harness fingerprint.
     """
-    if harness not in {"codex", "claude", "gemini"} or not shutil.which(harness):
+    binary = AGY_BINARY if harness == "antigravity_cli" else harness
+    if harness not in {
+        "codex",
+        "claude",
+        "gemini",
+        "antigravity_cli",
+    } or not shutil.which(binary):
         return ""
     try:
         result = subprocess.run(
-            [harness, "--version"], capture_output=True, text=True, timeout=20
+            [binary, "--version"], capture_output=True, text=True, timeout=20
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -2207,6 +2439,113 @@ def run_billing_mode(harness: str) -> str:
     from harness_lab_app.native_auth import billing_mode
 
     return billing_mode(harness)
+
+
+# --- antigravity_cli (agy on a Gemini API key) -----------------------------
+
+#: The Antigravity CLI's executable (antigravity.google/docs/getting-started).
+AGY_BINARY = "agy"
+
+#: Tool permissions an antigravity_cli run is granted, explicitly. In headless
+#: mode agy cannot ask, and a tool it would ask about is soft-denied **and the
+#: turn ends** with SUCCESS, exit 0 and no answer (verified, agy 1.5.14): an
+#: arm cut short by a prompt nobody could answer would be scored as the
+#: model's work. Inside the runner the container is the sandbox (ADR-0094 §3),
+#: so commands, file reads/writes anywhere in it and URL reads are allowed,
+#: the same reach claude/codex have there. MCP tools and browser execution stay
+#: unlisted (denied): the lab configures neither for any harness.
+AGY_ALLOW_RULES: tuple[str, ...] = (
+    "command(*)",
+    "read_file(*)",
+    "write_file(*)",
+    "read_url(*)",
+)
+
+
+def agy_on_account(env: dict[str, str] | None = None) -> bool:
+    """True when this run uses the operator's Google sign-in (ADR-0097).
+
+    The executor decides it and says so in ``HARNESS_LAB_AGY_AUTH``; the run
+    never re-reads the store (the runner cannot see it).
+    """
+    values = env if env is not None else os.environ
+    return values.get("HARNESS_LAB_AGY_AUTH") == "account"
+
+
+def agy_settings(extra: dict | None = None, *, account: bool | None = None) -> str:
+    """The ``--settings`` JSON of a run: the allow list, plus the provider.
+
+    On a Gemini API key the provider is forced to ``gemini`` (ADR-0096); on
+    the Google sign-in it is left to agy, which then uses the sign-in. Passed
+    per session (``--settings``: "never saved"), so nothing is written into
+    the run's home and nothing carries over to the next run.
+    """
+    from harness_lab_app.api_key_auth import settings_json
+
+    merged = {"permissions": {"allow": list(AGY_ALLOW_RULES)}, **(extra or {})}
+    if agy_on_account() if account is None else account:
+        return json.dumps(merged, separators=(",", ":"))
+    return settings_json(merged)
+
+
+def build_agy_cmd(executor_model: str | None) -> list[str]:
+    """Assemble a headless ``agy`` command (Antigravity CLI 1.5.14).
+
+    ``--mode accept-edits`` approves file edits without a diff review, and the
+    allow list in ``--settings`` covers commands and reads/writes, so no action
+    a coding agent takes is soft-denied. ``--dangerously-skip-permissions`` is
+    not used: it would also approve MCP and browser execution, which no other
+    arm gets. ``--disable-slash-commands``: a case prompt that starts with ``/``
+    is text for the model, not a CLI command. The prompt goes on stdin as one
+    ``--input-format stream-json`` message (:func:`agy_stdin_message`).
+    ``--print-timeout`` is not set: the lab's watchdog owns every arm's time
+    budget, and a CLI-side cut would make this arm stop differently.
+    """
+    cmd = [
+        AGY_BINARY,
+        "--settings",
+        agy_settings(),
+        "--mode",
+        "accept-edits",
+        "--disable-slash-commands",
+    ]
+    native = _native_model(executor_model)
+    if native:
+        # agy slugs are lowercase; the preflight matched this one
+        # case-insensitively, so the run must send what it checked.
+        cmd += ["--model", native.strip().lower()]
+    cmd += ["--input-format", "stream-json", "--output-format", "stream-json"]
+    return cmd
+
+
+def agy_stdin_message(prompt: str) -> str:
+    """One ``--input-format stream-json`` user message carrying ``prompt``."""
+    return json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+
+
+def agy_run_env() -> dict[str, str]:
+    """The process environment of an antigravity_cli step.
+
+    Inside the runner the executor already built it (no foreign credential, a
+    private ``HOME``, and either the stored key or the run's copy of the Google
+    sign-in); this keeps it and only makes sure the home exists. ``.env`` is
+    never consulted for the key: the CLI ignores ``.env`` files and
+    ``GOOGLE_API_KEY`` by design. On the sign-in no key is passed at all: with
+    one agy would bill the key instead of the plan.
+    """
+    from harness_lab_app.api_key_auth import agy_env
+    from harness_lab_app.native_auth import CONTAINER_AGENT_HOME
+
+    env = dict(os.environ)
+    home = Path(
+        env.get("HARNESS_LAB_AGENT_HOME") or env.get("HOME") or CONTAINER_AGENT_HOME
+    )
+    home.mkdir(parents=True, exist_ok=True)
+    if agy_on_account(env):
+        out = agy_env(env, key="", home=home)
+        out.pop("GEMINI_API_KEY", None)
+        return out
+    return agy_env(env, key=env.get("GEMINI_API_KEY", ""), home=home)
 
 
 def harness_run_env(harness: str) -> dict[str, str] | None:
@@ -2227,6 +2566,8 @@ def harness_run_env(harness: str) -> dict[str, str] | None:
         prune_session_dir,
     )
 
+    if harness == "antigravity_cli":
+        return agy_run_env()
     if harness not in NATIVE_SESSION_HARNESSES:
         return None
     env = dict(os.environ)
@@ -2421,6 +2762,8 @@ def build_harness_cmd(
         return build_codex_cmd(executor_model)
     if harness == "gemini":
         return build_gemini_cmd(executor_model)
+    if harness == "antigravity_cli":
+        return build_agy_cmd(executor_model)
     if harness == "claude":
         return build_claude_cmd(
             executor_model, message, add_dirs=add_dirs, effort=effort
@@ -2549,7 +2892,9 @@ def raw_events_path(events_path: Path) -> Path:
     )
 
 
-def write_normalized_events(harness: str, raw_path: Path, events_path: Path) -> int:
+def write_normalized_events(
+    harness: str, raw_path: Path, events_path: Path, model: str = ""
+) -> int:
     """Translate a step's raw codex/gemini stream into the claude-shaped sidecar.
 
     Every reader the lab has (attribution, trajectory, scoring, progress, the
@@ -2562,7 +2907,15 @@ def write_normalized_events(harness: str, raw_path: Path, events_path: Path) -> 
 
     try:
         lines = raw_path.read_text(errors="replace").splitlines()
-        translated = translate(harness, lines)
+        if harness == "antigravity_cli":
+            translated = translate(
+                harness,
+                lines,
+                model=model,
+                billing_mode="subscription" if agy_on_account() else "api",
+            )
+        else:
+            translated = translate(harness, lines, model=model)
     except OSError:
         translated = []
     events_path.write_text("".join(f"{line}\n" for line in translated))
@@ -2578,6 +2931,7 @@ def run_opencode(
     events_path: Path | None = None,
     stdin_text: str | None = None,
     env: dict[str, str] | None = None,
+    model: str = "",
 ) -> int:
     """Run the harness CLI, streaming output to terminal and capturing to log_path.
 
@@ -2592,6 +2946,13 @@ def run_opencode(
     `stdin_text`, when given, is written to the CLI's stdin and closed (codex
     and gemini take their prompt there). `env` replaces the process
     environment (codex/gemini: the provider session, scrubbed of API keys).
+    `model` is the run's configured model, for a stream that never names the
+    model itself (antigravity_cli without ``init.model``).
+
+    A credential the process was given (``GEMINI_API_KEY`` for
+    antigravity_cli) is redacted from every line before it reaches the log,
+    the raw stream or stdout: code the agent runs can read that key and print
+    it (api_key_auth), and none of those files may carry it.
     """
     import datetime as _dt
 
@@ -2639,7 +3000,12 @@ def run_opencode(
                     proc.stdin.close()
         assert proc.stdout is not None
         last_refresh = 0.0
+        secret = (
+            (env or {}).get("GEMINI_API_KEY", "") if label == "antigravity_cli" else ""
+        )
         for line in proc.stdout:
+            if secret and secret in line:
+                line = line.replace(secret, "***REDACTED***")
             if events_fh is not None:
                 events_fh.write(stamp_event_line(line))
                 events_fh.flush()
@@ -2652,9 +3018,15 @@ def run_opencode(
                     and tee_path is not None
                     and events_path is not None
                     and time.monotonic() - last_refresh >= _EVENTS_REFRESH_SECONDS
-                    and ('"item.completed"' in line or '"tool_result"' in line)
+                    and (
+                        '"item.completed"' in line
+                        or '"tool_result"' in line
+                        # agy: a finished step (tool or answer) carries its
+                        # own usage, so a step the watchdog kills keeps it.
+                        or '"state":"DONE"' in line
+                    )
                 ):
-                    write_normalized_events(label, tee_path, events_path)
+                    write_normalized_events(label, tee_path, events_path, model=model)
                     last_refresh = time.monotonic()
                 rendered = (
                     render_event(label, line)
@@ -2676,7 +3048,7 @@ def run_opencode(
     if append_fh:
         append_fh.close()
     if translated and tee_path is not None and events_path is not None:
-        write_normalized_events(label, tee_path, events_path)
+        write_normalized_events(label, tee_path, events_path, model=model)
 
     return proc.returncode
 
@@ -3166,6 +3538,59 @@ def self_hosted_cost(harness: str, models: Sequence[str]) -> float | None:
     return 0.0 if all(is_self_hosted_model(m) for m in models) else None
 
 
+def agy_cost(usage: dict, models: Sequence[str]) -> dict:
+    """The cost fields of an antigravity_cli run (Gemini API key, per token).
+
+    agy reports tokens and no price, so the cost is the run's own tokens at
+    Google's published list price for the Gemini API model its slug calls
+    (``api_price_estimate.GEMINI_PRICES``), recorded with the basis it rests
+    on. It is a real per-token bill priced by the lab, not a subscription's
+    quota, so it fills ``cost_usd`` and is compared like any measured cost.
+    Unknown — ``null``, never 0 — when the slug or its price is not known, or
+    the run reported no tokens. Nothing another source attributed to this run
+    id (a gateway, Langfuse) is kept: agy never talks to either.
+    """
+    import datetime as _dt
+
+    from harness_lab_app.api_price_estimate import (
+        estimate_gemini_api_cost,
+        gemini_cost_basis,
+    )
+    from harness_lab_app.native_models import agy_api_model
+
+    slug = usage.get("detected_model") or next((m for m in models if m), "")
+    api_model, thinking = agy_api_model(_native_model(slug) or "")
+    # Priced at the rates in effect on the day the run ran (Google moves some
+    # of them on announced dates), never at a table's latest row.
+    today = _dt.date.today().isoformat()
+    cost = estimate_gemini_api_cost(
+        api_model,
+        usage.get("input_tokens"),
+        usage.get("cache_read_tokens"),
+        usage.get("output_tokens"),
+        on=today,
+    )
+    fields: dict = {
+        "billing_mode": "api",
+        "api_model": api_model,
+        "thinking_level": thinking,
+        "cost_usd": cost,
+        "cost_basis": gemini_cost_basis(api_model, on=today),
+    }
+    if cost is not None:
+        fields["cost_source"] = "api_list_price_estimate"
+    else:
+        fields["cost_source"] = "api_price_unknown"
+        fields["cost_unknown_reason"] = (
+            "no token usage reported"
+            if usage.get("input_tokens") is None and usage.get("output_tokens") is None
+            else f"no Gemini API price known for {api_model} on {today}"
+            if api_model
+            else f"model slug {slug or '(CLI default)'} is not in the verified agy catalog"
+        )
+    return fields
+
+
 def assemble_usage(
     out_dir: Path,
     opencode_log: Path,
@@ -3216,13 +3641,21 @@ def assemble_usage(
     if free is not None and usage.get("cost_usd") in (None, "", 0, 0.0):
         usage["cost_usd"] = free
         usage["cost_source"] = "self_hosted"
-    if harness in STDIN_PROMPT_HARNESSES:
+    if harness in SUBSCRIPTION_PROMPT_HARNESSES:
         # codex/gemini spend a subscription plan's quota, never a per-token
         # bill: the cost is unknown, recorded as such, and never filled with 0
         # or with a figure some other source attributed to this run id.
         usage["cost_usd"] = None
         usage["billing_mode"] = "subscription"
         usage["cost_source"] = "subscription_quota"
+    elif harness == "antigravity_cli" and agy_on_account():
+        # The operator's Google sign-in (ADR-0097) spends the plan's quota,
+        # exactly like codex/gemini: no per-token bill, recorded as unknown.
+        usage["cost_usd"] = None
+        usage["billing_mode"] = "subscription"
+        usage["cost_source"] = "subscription_quota"
+    elif harness == "antigravity_cli":
+        usage.update(agy_cost(usage, models))
     if stop_reason:
         usage["stop_reason"] = stop_reason
     if prompt_kinds:
@@ -3533,6 +3966,9 @@ def main(argv: list[str] | None = None) -> int:
             "it from the web UI, not by hand."
         )
 
+    # The report and the gateway key are tagged with the case, not Tetris.
+    run.setdefault("benchmark_id", str(task.get("task_id") or args.case))
+
     # A continuation replaces the task instruction in *every* lane, curated
     # included: `resolve_prompt_file` would hand back the original benchmark
     # prompt and re-issue the task the parent already spent its budget on
@@ -3758,36 +4194,62 @@ def main(argv: list[str] | None = None) -> int:
     workspace.mkdir(parents=True, exist_ok=True)
 
     harness_projection: dict | None = None
+    harness_placed = False
 
-    def _inject(ws: Path) -> None:
-        nonlocal harness_projection
-        # The worker stages the unmasked adapter files here; absent (an
-        # unmasked lane, or an older run dir) the projection reads the repo
-        # root, which is what it always did.
-        staged = out_dir / "harness_source"
-        harness_projection = inject_harness(
-            ws, effective_skills, args.harness, staged if staged.is_dir() else None
-        )
+    def _place_harness(ws: Path) -> None:
+        """Put the run's harness in the clone, before the baseline commit.
 
+        Both in-target conditions place files here, never after provisioning:
+        anything written after the baseline commit shows up in the agent's
+        diff as though the agent had written it — the judge reads it, and an
+        ad hoc run would hand it to the operator's repository.
+        """
+        nonlocal harness_projection, harness_placed
+        harness_placed = True
+        if harness_source == "injected":
+            # The worker stages the unmasked adapter files here; absent (an
+            # unmasked lane, or an older run dir) the projection reads the
+            # repo root, which is what it always did.
+            staged_root = out_dir / "harness_source"
+            harness_projection = inject_harness(
+                ws,
+                effective_skills,
+                registry_tool_id(args.harness),
+                staged_root if staged_root.is_dir() else None,
+            )
+            return
+        # A `native` arm that stages skills has to have them placed in the
+        # workspace, or the agent — whose cwd is the clone — never sees them
+        # and the arm silently equals its own control.
+        wanted = set(args.extra_skill) | set(args.invoke_skill)
+        staged = [skill for skill in effective_skills if skill.name in wanted]
+        if staged:
+            harness_projection = add_skills_to_native(
+                ws, staged, registry_tool_id(args.harness)
+            )
+
+    in_target = harness_source in ("native", "injected")
     if provisions_repo and case_spec is not None:
         provision_workspace(
             workspace,
             case_spec,
-            _inject if harness_source == "injected" else None,
+            _place_harness if in_target else None,
         )
     elif case_spec is not None:
         # A case that starts from files (a broken page to fix) rather than an
         # empty folder or a cloned repository (ADR-0068).
         seed_workspace(workspace, case_spec)
 
-    # A `native` arm that stages skills has to have them placed in the
-    # workspace, or the agent — whose cwd is the clone — never sees them and the
-    # arm silently equals its own control.
-    if harness_source == "native" and provisions_repo:
-        wanted = set(args.extra_skill) | set(args.invoke_skill)
-        staged = [skill for skill in effective_skills if skill.name in wanted]
-        if staged:
-            harness_projection = add_skills_to_native(workspace, staged, args.harness)
+    # A workspace provisioned earlier (a resume) skips the provisioning hook;
+    # placing the staged skills again is idempotent and keeps them recorded.
+    if harness_source == "native" and provisions_repo and not harness_placed:
+        _place_harness(workspace)
+    # What the lab put in the clone, for the ad hoc change to leave out: the
+    # operator asked for their code, not for the lab's harness (ADR-0095).
+    if harness_projection and harness_projection.get("paths"):
+        (out_dir / HARNESS_PATHS_FILE).write_text(
+            json.dumps(harness_projection["paths"], indent=2) + "\n"
+        )
 
     # Where the agent runs decides which harness it can see. Claude Code and
     # opencode auto-load their adapter file and native skills from the cwd, so
@@ -3872,6 +4334,7 @@ def main(argv: list[str] | None = None) -> int:
         # would re-bin every historical SWE run against a hash it never had.
         harness_root=(workspace if workspace_cwd else None),
         harness_projection=harness_projection,
+        case_language=spec_language(case_spec),
     )
     print(f"  Metadata:    {(out_dir / 'metadata.json').relative_to(REPO_ROOT)}")
 
@@ -3927,7 +4390,12 @@ def main(argv: list[str] | None = None) -> int:
         has_run_cmd = detect_run_subcommand()
     else:
         # codex/claude/gemini are native CLIs; availability = the binary is on PATH.
-        has_run_cmd = shutil.which(args.harness) is not None
+        has_run_cmd = (
+            shutil.which(
+                AGY_BINARY if args.harness == "antigravity_cli" else args.harness
+            )
+            is not None
+        )
     # codex/claude/gemini can run against their CLI's default model, so a
     # missing executor model is only fatal for opencode (gateway-routed).
     needs_model = args.harness == "opencode"
@@ -4114,9 +4582,14 @@ def main(argv: list[str] | None = None) -> int:
                 cwd=agent_cwd,
                 events_path=events_path,
                 stdin_text=(
-                    prompt_text if args.harness in STDIN_PROMPT_HARNESSES else None
+                    agy_stdin_message(prompt_text)
+                    if args.harness == "antigravity_cli"
+                    else prompt_text
+                    if args.harness in STDIN_PROMPT_HARNESSES
+                    else None
                 ),
                 env=harness_run_env(args.harness),
+                model=executor_model or "",
             )
             step_seconds = step_clock() - step_started
             harness_seconds += step_seconds

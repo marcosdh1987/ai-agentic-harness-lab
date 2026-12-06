@@ -298,10 +298,11 @@ it owns.
 | **Home** | `/` | showcase of real runs (each opens a flow), five doors, the loop, first journeys, what needs attention |
 | **Models** | `/models` | Compare models, Harness × model, Tune your local model, Local results |
 | **Harness & skills** | `/harness` | the two profiles and the latest pruning verdict (live); New evaluation; Skills |
-| **Benchmarks** | `/benchmarks` | Cases, grouped by family (SWE-bench, 3D games, security, web, build, yours) |
-| **Your repo** | `/your-repo` | Audit, Validate your tool, Repositories |
+| **Benchmarks** | `/benchmarks` | Cases, grouped by family (SWE-bench, healthtech, 3D games, security, web, build, yours) |
+| **Local model** | `/local/tune` | Tune your local model (server setup, tests, then OpenCode on a real case or on your code), Local results ([guide](guide-local-models.md)) |
+| **Ad hoc tasks** | `/adhoc` | your folder + a prompt → run, review, apply or undo, compare runs by model ([guide](guide-adhoc-tasks.md)) |
 | **Results** | `/results` | Experiments, Runs, Ranking, Findings, Compare, Improvements |
-| **System** | `/system` | Settings, Health, Guide |
+| **System** | `/system` | Settings, Health, Storage, Guide |
 
 ### Guided flows
 
@@ -327,6 +328,25 @@ Two doors each hold two branches, because each pair asks one kind of question.
 
 The old routes `/flows/harness` and `/flows/improve` still work: they land on the
 matching branch and keep `?case=` and `?skill=`.
+
+Every **Which case?** step shelves its cards by kind of case, each shelf with a
+heading, a count and one line on what it holds. The shelf comes from the case's tags
+(`frontend/src/caseGroups.mjs`), never from a stored field, and only changes the layout.
+The first rule that matches wins:
+
+| Shelf | Tags | Today |
+|---|---|---|
+| **Healthtech** | `healthcare`, unless `frontend` or `browser` | the clinic ladder, the intake ladder, `sbar-prep-v1`, `healthbench-consensus-v1` |
+| **Code** | none of the below; SWE-bench instances too | build, fix, frontend and security-fix cases |
+| **Review & audit** | `code-review` or `audit` | `pr-review-v1`, `security-audit-v1` |
+| **3D games** | `3d` or `godot` | `chess3d-v1`, `racing3d-v1`, `opencity3d-v1` |
+| **Gameplay** | `play` | a case where the model plays a fixed game (`racing-play-v1`) |
+
+Empty shelves are hidden, and a step with a single shelf stays one flat grid. A new
+case lands on the right shelf by its tags alone; tag it `play` if the model plays a game.
+`healthcare` is checked first, so a patient interview the model plays sits with the
+other healthtech cases rather than with the games. The shelves are listed in the step
+in the order Code, Review & audit, 3D games, Gameplay, Healthtech.
 
 The last step always shows **arms, runs, estimated cost and time**, and only then
 **Create and launch (N runs)**:
@@ -432,8 +452,11 @@ To check a change without opening a browser, screenshot the dev server headlessl
 ### Home — what do you want to try today?
 
 The landing page opens with the [showcase](#the-home-showcase) of real runs, then
-four doors — **Models**, **Harness & skills**, **Benchmarks**, **Your repo** —
-each opening its hub. Below them: the **Start in 30 seconds** band
+five doors — **Models and harness**, **Skills**, **Metrics**, **Benchmarks**,
+**Local model** — each opening its flow or page. *Your repo* is no longer a door or a
+sidebar entry ([ADR-0099](adr/0099-a-local-model-is-a-door-of-its-own.md)): its hub
+still answers at `/your-repo`, and Home reaches it through the **Start in 30 seconds**
+band and the *Your team's repo* journey. Below them: the **Start in 30 seconds** band
 (`make harness-check REPO=<path>` and the [demo guide](demo-guide.md)), the lab's
 loop as a diagram, four first journeys by what you have (a local model, a new
 skill, a new frontier model, your team's repo), what the lab will and will not
@@ -1202,6 +1225,56 @@ not something to fix before running.
 `benchmarks/<case-id>/task.yaml` plus one prompt file per variant, so the case
 can be committed to the repo and driven from the CLI lane. After a sync, later
 edits show as `modified_since_sync` until you export again.
+
+### Healthtech
+One domain, three questions: build clinic logic, play a patient intake, and
+judged clinical writing. Patients are synthetic. The family sits on the
+Benchmarks hub and on the Cases family filter, next to SWE-bench, alongside
+every other family. Each case in the shelf carries a badge naming which
+question it answers:
+
+- **Build**: the clinic ladder (`clinic-slots-t1` to `clinic-rules-t3`),
+  ordinary `build_from_scratch` cases with exit-code validation, same as any
+  other case in the Build family, just tagged `healthcare`.
+- **Play**: the `intake-play` ladder (`intake-play-t1` to `intake-play-t3`).
+  The agent interviews a synthetic patient topic by topic through a `patient`
+  tool, the same pattern as the racing-play case
+  ([ADR-0102](adr/0102-a-model-plays-a-fixed-game-as-a-lab-case.md)). A run's
+  **Scores** panel shows one line, `Intake:` followed by the mode badge
+  (Played or Scripted, with its source) and `coverage <pct>% · <n> asks · items
+  <n>/16`, plus a count of diagnostic phrasings when above zero. Its
+  **Interview** tab reads the episode turn by turn: each question the grader
+  accepted, the patient's reply, the time since the first question, and the
+  form handed in beside it (`sbar-prep-v1` runs get the same tab).
+- **Judge**: `sbar-prep-v1`, open-ended clinical writing with an objective
+  floor plus a named judge, read the same way as any other judged case (see
+  Scores below).
+
+#### Interview language
+
+The interview cases (`intake-play-t1` to `t3`, `sbar-prep-v1`) can run in Spanish
+or English ([ADR-0105](adr/0105-the-interview-language-is-part-of-the-arm.md)).
+The patient and the model speak the language you pick:
+
+- **Guided Models flow**: after **Which case?**, a case that offers two or more
+  languages adds an **In which language?** step. The case's default comes first,
+  marked as such. Every arm runs in the language you pick. A case with one
+  language shows no extra step.
+- **Compare models, Subject validation, New evaluation, the Experiments launch
+  panel and the single-run form** show a **Language** selector under the case
+  when the case offers two or more. New evaluation and the Experiments panel show
+  it only when the design has exactly one case, because their settings are shared
+  by every case. A batch has no language axis: its runs speak each case's
+  default.
+- **Run page**: the **Condition** panel shows **Language** for a run of such a
+  case.
+
+The language is part of the arm, like reasoning effort. Colloquial Rioplatense
+Spanish is part of what t2 and t3 measure, so an English run is another
+measurement, not a translation. A run in another language gets another condition
+hash. An experiment's first launch locks it, and a harness evaluation may not vary
+it. To compare languages, use Subject validation, or run one model comparison per
+language and read them side by side.
 
 ### Experiments
 A question, declared arms, and the runs that answer it

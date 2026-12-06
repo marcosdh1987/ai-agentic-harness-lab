@@ -1,8 +1,13 @@
 # Tune your local model
 
 How to find a configuration that fits your machine and works for agent tasks, using
-the **Local models → Tune your local model** page. It also explains what each server
-setting does, because the page's tooltips are short and this is where they point.
+the **Local model** page (sidebar → *Try* → **Local model**, or the **Local model**
+door on Home; route `/local/tune`). It also explains what each server setting does,
+because the page's tooltips are short and this is where they point.
+
+The typical use: you are about to work without internet (a trip, a flight) and want
+to know whether a model on your laptop can do real work. The page takes you from
+installing a server to an OpenCode run on a real case or on your own code.
 
 Design: [`superpowers/specs/2026-11-08-local-model-tuning-design.md`](superpowers/specs/2026-11-08-local-model-tuning-design.md).
 Decision: [ADR-0074](adr/0074-the-lab-applies-a-local-configuration-and-verifies-what-was-served.md).
@@ -11,18 +16,116 @@ To measure *how reliably* a model does real work once it runs, continue with
 
 ## What the page does
 
-1. **Your machine.** Pick one of your saved machines (listed first, under *My
-   machines*), a reference machine, or enter your own figures. The lab runs
-   in Docker and the server may be on another computer, so it cannot read your
-   hardware: you tell it. The page shows the command that prints the exact numbers.
-2. **Your server.** LM Studio or Ollama, on `localhost` or a LAN address. *Test
-   connection* lists the models you have downloaded without loading any of them.
+1. **Your machine.** A quick pre-configuration: pick one of your saved machines
+   (listed first, under *My machines*), a reference machine, or the closest one, and go
+   on. The lab runs in Docker and the server may be on another computer, so it cannot
+   read your hardware: these figures only feed the memory estimate. The commands that
+   print the exact numbers, and *Save this machine*, sit under *Fine-tune the figures*.
+2. **Your server.** LM Studio or Ollama, on `localhost` or a LAN address. Until a
+   connection test succeeds the page shows how to set the chosen server up: three
+   steps, one command, and the official download, guide and tool-capable model pages
+   (see [Setting up a server](#setting-up-a-server)). *Test connection* lists the
+   models you have downloaded without loading any of them. A connection that works is
+   also saved as the server agent runs use (see
+   [The tests and the runs use one server](#the-tests-and-the-runs-use-one-server)),
+   and the next visit opens on it.
 3. **Your model and configuration.** Choose the settings. The memory bar estimates
    whether they fit before anything is loaded.
 4. **Load and test.** The lab loads the model with your settings, reads back what the
    server *actually* applied, and runs four short tests (a few minutes).
 5. **Result.** One verdict per test, a plain reading of what it means for an agent run,
-   and a profile you can save, compare and hand to *New evaluation*.
+   and a profile you can save and compare. **Now try it on real work** offers two next
+   steps, both with OpenCode and this model already chosen: **Run OpenCode on
+   clinic-slots-t1** (the first rung of the [clinic ladder](guide-small-models.md),
+   20–45 minutes, graded by tests the agent did not write) and **Try it on your code**
+   (an [ad hoc task](guide-adhoc-tasks.md) on a folder of yours, run on a copy). When the
+   agent test failed, the page warns first that a real task will most likely fail too.
+   When runs still point at another server, the two links give way to **Use this
+   server for runs**: a run there would not find the model you just tested.
+   *New evaluation* stays one click away as the advanced option.
+
+## Setting up a server
+
+The page links out to the official pages instead of copying instructions that change
+with every release (checked 2026-11-23):
+
+| | LM Studio | Ollama |
+|---|---|---|
+| Download | [lmstudio.ai/download](https://lmstudio.ai/download) | [ollama.com/download](https://ollama.com/download) — or `curl -fsSL https://ollama.com/install.sh \| sh` (macOS, Linux) |
+| Start the server | Developer tab → *Status: Running*, or `lms server start` ([guide](https://lmstudio.ai/docs/developer/core/server)) | the app, or `ollama serve` ([quickstart](https://docs.ollama.com/quickstart)) |
+| Address | `http://localhost:1234` | `http://localhost:11434` |
+| Models with tool use | the hammer badge in the app | [ollama.com/search?c=tools](https://ollama.com/search?c=tools) |
+| Context | set per load (this page does it in step 4) | **4k by default** on machines under 24 GB: raise it in the app (*Settings → Context length*) or with `OLLAMA_CONTEXT_LENGTH=32768 ollama serve` ([context length](https://docs.ollama.com/context-length)) |
+
+An agent needs tool use (to read and edit files and run commands) and at least a 32k
+context: the harness's system prompt alone is ~14k tokens. Ollama's 4k default is below
+that, so an unconfigured Ollama cannot run an agent at all.
+
+**`localhost` works from Docker.** When the lab runs in Docker, `localhost` inside the
+container is the container itself; the lab rewrites it to `host.docker.internal` for
+the tests, the model picker and the runs alike. A server on another computer needs
+*Serve on Local Network* (LM Studio) or `OLLAMA_HOST=0.0.0.0` (Ollama), and its LAN
+address here.
+
+## Getting more models
+
+Once the server answers, step 2 shows *Get more models* under its downloaded
+models ([ADR-0101](adr/0101-the-lab-downloads-models-through-the-servers-own-api.md)).
+The download runs **on that server**, so a Jetson or any other box on the network
+gets the model without a shell on it.
+
+| Tab | What it lists |
+|---|---|
+| Recommended | A short list of models that run an agent on small machines (Qwen3, Qwen3 Coder, Qwen2.5 Coder, Llama 3.1, gpt-oss, Gemma 4, Gemma 3), with sizes checked against Hugging Face on 2026-11-26. Works offline. |
+| Search Hugging Face | GGUF repos matching the words typed, most downloaded first, with each single-file quantization and its size. Needs the lab to reach the internet. |
+| Exact name | Whatever the server's own download takes: `qwen3:14b` or `hf.co/owner/repo:Q4_K_M` on Ollama; `qwen/qwen3-14b` or a `https://huggingface.co/` link on LM Studio. |
+
+Each file shows whether it fits the machine from step 1 at the default 32k context,
+or the largest context that does (*Fits up to 16k*). That is advice: the download is
+never blocked, since the model may be meant for another machine. Files over 10 GB ask
+for a second click. The quantization list starts with the usual picks (Q4_K_M, Q5_K_M,
+Q8_0…); 1-2 bit and full-precision files are in a second group. One download runs per
+server at a time; when it finishes the model appears in the table above, ready for
+step 3. If it fails, the row shows the command to run on that machine instead
+(`ollama pull …` or `lms get … --gguf`).
+
+**On Ollama, a finished download is loaded once to check it runs** (at a 2k context,
+unloaded right away; skipped when another model is loaded, so nothing is evicted).
+*Downloaded, but the server cannot load it* means the file is there and this Ollama
+cannot run it. The usual cause is an old Ollama: before 0.30 it cannot load the
+Hugging Face GGUF files of recent models that ship a separate vision file (Gemma 4,
+Qwen 3.5), and Ollama's own `gemma4` builds need 0.30.9. The page knows the server's
+version from the connection test and warns on those rows before the download. Update
+Ollama on that machine with `curl -fsSL https://ollama.com/install.sh | sh`, or pick
+the model's ollama.com/library build.
+
+How each server is asked:
+
+| | Ollama | LM Studio |
+|---|---|---|
+| Endpoint | `POST /api/pull` (streamed progress) | `POST /api/v1/models/download`, then `GET /api/v1/models/download/status/{job_id}` (LM Studio 0.4+) |
+| Curated model | the library tag when there is one (`qwen3:8b`), otherwise `hf.co/{repo}:{quant}` | the Hugging Face link with the quantization beside it |
+
+Ollama's own library has no public search API, so it is reachable by exact name only.
+Split GGUF files (`-00001-of-00002`) are left out of the search: a single pull cannot
+fetch them.
+
+## The tests and the runs use one server
+
+The tests on this page talk to the address typed in step 2. Agent runs (OpenCode on a
+case, an ad hoc task, a model comparison) read `LMSTUDIO_BASE_URL` or `OLLAMA_BASE_URL`
+from the lab's settings (*System → Settings → Local runtimes*). Every successful
+**Test connection** whose address differs from the saved one writes it there, in its
+`/v1` form (`http://localhost:1234` → `http://localhost:1234/v1`), refreshes the model
+list, and says what it replaced. Most people run the server on `localhost` or on a LAN
+box of their own, so the address that answered is the one they mean. Runs read the
+setting at launch, so no restart is needed, and the next visit to this page opens on
+it.
+
+If that write fails, step 2 shows **Use this server for runs** to retry, and step 5
+offers it in place of the run links: a model tuned on one server and run on another
+fails at launch with *LM Studio at … (LMSTUDIO_BASE_URL) does not know a model called
+…*, naming the host it asked.
 
 The page never loads or unloads a model while a lab run uses that server without
 asking you first. If you continue anyway, the affected runs get an event saying so, so
@@ -127,7 +230,12 @@ budget ran out while the model was still thinking.
 
 ## History and the Results page
 
-With a saved machine (step 1), every finished test session is kept automatically. It is
+Every finished test session is kept automatically, under a saved machine. When none is
+picked, **Run tests** saves one first: an existing machine with the same figures, or
+these figures under the reference machine's name (*MacBook Pro M3 Pro · 36 GB unified*)
+or *My machine · 36 GB*. Rename or delete it under *Fine-tune the figures* in step 1.
+**Saved results**, at the top of the page and again in step 5, opens every saved test
+and every real case run on a local model, without running a new test. It is
 named after what was served, e.g. `bonsai-27b · 128k · FA · batch 512`, and you can
 rename it. Step 5 lists this machine and model's history. Tick two rows and **Compare**
 shows each metric side by side with a winner. Differences under 5% are treated as

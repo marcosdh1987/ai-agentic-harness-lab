@@ -121,6 +121,21 @@ The `/adr` slash command (Claude Code) scaffolds a new record from the template.
 - [0091 — A case that ships a skill offers its trial from the UI](0091-a-case-that-ships-a-skill-offers-its-trial.md)
 - [0092 — A skill is trialled on a chosen base, and improved in an audited loop](0092-a-skill-is-trialled-on-a-chosen-base-and-improved-in-a-loop.md)
 - [0093 — The lab is driven by guided flows with a live diagram](0093-the-lab-is-driven-by-guided-flows.md)
+- [0094 — Codex and Gemini run on their own subscription login](0094-codex-and-gemini-run-on-their-own-subscription-login.md)
+- [0095 — An ad hoc task runs on a copy and is applied on request](0095-an-adhoc-task-runs-on-a-copy-and-is-applied-on-request.md)
+- [0096 — Antigravity CLI runs on a Gemini API key, never on a personal sign-in](0096-antigravity-cli-runs-on-a-gemini-api-key.md)
+- [0097 — Antigravity CLI can run on the operator's own Google sign-in](0097-antigravity-cli-on-the-operators-google-sign-in.md)
+
+- [0098 — Gameplay uses text actions and a separate simulation clock](0098-gameplay-uses-text-actions-and-a-separate-simulation-clock.md)
+- [0099 — A local model is a door of its own](0099-a-local-model-is-a-door-of-its-own.md)
+- [0100 — An ad hoc task carries its skill to try, and can review a pull request](0100-an-adhoc-task-carries-its-skill-to-try-and-can-review-a-pull-request.md)
+
+- [0100 — Fixed games run as baked builds in a slim runtime](0100-fixed-games-run-as-baked-builds-in-a-slim-runtime.md)
+- [0101 — The lab downloads models through the server's own API](0101-the-lab-downloads-models-through-the-servers-own-api.md)
+- [0102 — A model plays a fixed game as a lab case](0102-a-model-plays-a-fixed-game-as-a-lab-case.md)
+- [0103 — Watch a graded racing run again on its run page](0103-watch-a-graded-racing-run-again.md)
+- [0104 — Healthtech is a family of three questions, and a patient is a fixed game](0104-healthtech-is-a-family-of-three-questions.md)
+- [0105 — The interview language is part of the arm](0105-the-interview-language-is-part-of-the-arm.md)
 
 ## Why ADRs exist
 

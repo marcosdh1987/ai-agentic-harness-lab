@@ -1,7 +1,7 @@
 import re
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
 from harness_lab_app.models import (
     CaseProvenance,
@@ -196,7 +196,9 @@ class SkillTrialCreate(BaseModel):
     repetitions: int = Field(default=3, ge=1, le=10)
     # Pinned in both arms, so launching from the shared form cannot swap in its
     # own default model or harness (ADR-0090).
-    harness: str = Field(default="claude", pattern="^(claude|opencode|codex|gemini)$")
+    harness: str = Field(
+        default="claude", pattern="^(claude|opencode|codex|gemini|antigravity_cli)$"
+    )
     # Reasoning effort (ADR-0081), pinned in every arm like the model. Empty
     # keeps the CLI default, so an older request builds exactly what it did.
     effort: str = Field(default="", pattern="^(|low|medium|high|xhigh|max)$")
@@ -222,10 +224,15 @@ class HarnessLevelsCreate(BaseModel):
     model: str = Field(min_length=1)
     levels: list[str] = Field(min_length=2)
     repetitions: int = Field(default=1, ge=1, le=10)
-    harness: str = Field(default="claude", pattern="^(claude|opencode|codex|gemini)$")
+    harness: str = Field(
+        default="claude", pattern="^(claude|opencode|codex|gemini|antigravity_cli)$"
+    )
     # Reasoning effort (ADR-0081), pinned in every arm like the model. Empty
     # keeps the CLI default, so an older request builds exactly what it did.
     effort: str = Field(default="", pattern="^(|low|medium|high|xhigh|max)$")
+    # Interview language (ADR-0105), pinned in every arm. Empty is the case's
+    # default; the launch preflight refuses one the case does not offer.
+    case_language: str = Field(default="", pattern="^(|[a-z]{2})$")
 
 
 class SkillRefineCreate(BaseModel):
@@ -242,7 +249,9 @@ class SkillRefineCreate(BaseModel):
     case_ids: list[str] = Field(min_length=1)
     base: str = Field(default="full", pattern="^(minimal|full)$")
     repetitions: int = Field(default=3, ge=1, le=10)
-    harness: str = Field(default="claude", pattern="^(claude|opencode|codex|gemini)$")
+    harness: str = Field(
+        default="claude", pattern="^(claude|opencode|codex|gemini|antigravity_cli)$"
+    )
     # Reasoning effort (ADR-0081), pinned in every arm like the model. Empty
     # keeps the CLI default, so an older request builds exactly what it did.
     effort: str = Field(default="", pattern="^(|low|medium|high|xhigh|max)$")
@@ -333,6 +342,11 @@ class RunConfigCreate(BaseModel):
     # Empty means the CLI's own default — what every run before the selector
     # got — so it is the historical arm, not a missing value.
     executor_effort: str = ""
+    # The interview language of a case that offers several (ADR-0105): one of
+    # the codes its task.yaml lists under `languages`. Empty means the case's
+    # default language, so it is the historical arm, not a missing value. A
+    # value equal to the default is kept as given: it is what was asked for.
+    case_language: str = ""
     score_mode: str = "manual"
     max_steps: int = 1
     resume: bool = False
@@ -378,6 +392,21 @@ class RunConfigCreate(BaseModel):
     @classmethod
     def validate_executor_effort(cls, value: str) -> str:
         return _normalize_effort(value)
+
+    @field_validator("case_language")
+    @classmethod
+    def validate_case_language(cls, value: str) -> str:
+        # Which languages a given *case* offers is a preflight question (it
+        # needs the case); this only keeps a malformed code out of the column.
+        from harness_lab_app.case_language import LANGUAGE_RE
+
+        normalized = (value or "").strip()
+        if normalized and not LANGUAGE_RE.match(normalized):
+            raise ValueError(
+                "case_language must be a two-letter lower-case language code "
+                "(or empty for the case's default)"
+            )
+        return normalized
 
     @field_validator("score_mode")
     @classmethod
@@ -727,3 +756,23 @@ class CaseDraftResponse(BaseModel):
     # here rather than after the runs have spent their budget.
     dropped_commands: list[DroppedCommand] = Field(default_factory=list)
     attempts: int = 1
+
+
+class CliApiKeyUpdate(BaseModel):
+    """A Gemini API key for an API-key harness (antigravity_cli).
+
+    ``repr=False`` keeps the value out of any repr, and the field is a
+    ``SecretStr`` so a validation error or a log line can never print it.
+    """
+
+    api_key: SecretStr = Field(repr=False)
+
+
+class CliAuthCodeSubmit(BaseModel):
+    """The authorization code Google showed after an Antigravity sign-in.
+
+    One-time and short-lived, but still a credential while it lives: a
+    ``SecretStr`` kept out of every repr, validation error and log line.
+    """
+
+    code: SecretStr = Field(repr=False)

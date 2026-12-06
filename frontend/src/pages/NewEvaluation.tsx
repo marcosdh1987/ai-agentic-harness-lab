@@ -3,17 +3,22 @@ import type { ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { ApiError, api } from "../api";
+import { languageOverrides } from "../caseLanguages.mjs";
 import {
   defaultNativeModel,
+  API_KEY_HARNESSES,
   HARNESS_NATIVE_MODELS,
   HARNESS_OPTIONS,
   HOST_HARNESSES,
+  harnessCliName,
+  harnessLabel,
   useNativeModelIndex
 } from "../harnesses";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { HelpPanel } from "../components/HelpPanel";
 import { HostGuardModal } from "../components/HostGuardModal";
 import { EffortPicker } from "../components/EffortPicker";
+import { LanguagePicker } from "../components/LanguagePicker";
 import { ModelPicker } from "../components/ModelPicker";
 import { PromptPreview } from "../components/PromptPreview";
 import { IconAlert, IconArrowRight } from "../components/icons";
@@ -444,6 +449,7 @@ const MESSAGES = defineMessages({
     claudeAuthHint:
       "Works in Docker (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in .env) or host mode (make app-host).",
     hostModeHint: "Uses your plan, not an API key: sign in once with make auth-codex or make auth-gemini (Docker or host mode).",
+    apiKeyHint: "Runs on a Gemini API key, per-token API billing: configure it once in System → Agent CLIs (Docker only).",
     executorModelLabel: "Executor model",
     executorModelHeldFixed: "Held fixed across every arm — the experiment varies the factor above, never the model.",
     plannerModelLabel: "Planner model",
@@ -856,6 +862,7 @@ const MESSAGES = defineMessages({
     claudeAuthHint:
       "Funciona en Docker (CLAUDE_CODE_OAUTH_TOKEN o ANTHROPIC_API_KEY en .env) o en modo host (make app-host).",
     hostModeHint: "Usa tu plan, no una API key: iniciá sesión una vez con make auth-codex o make auth-gemini (Docker o modo host).",
+    apiKeyHint: "Corre con una API key de Gemini, facturación de la API por token: configurala una vez en Sistema → CLIs de agentes (solo Docker).",
     executorModelLabel: "Modelo ejecutor",
     executorModelHeldFixed: "Fijo en todos los brazos — el experimento varía el factor de arriba, nunca el modelo.",
     plannerModelLabel: "Modelo planificador",
@@ -1039,6 +1046,8 @@ export function NewEvaluation() {
   const [executorModel, setExecutorModel] = useState("");
   // Reasoning effort shared by every arm (ADR-0081); "" = the CLI default.
   const [executorEffort, setExecutorEffort] = useState("");
+  // Interview language shared by every arm (ADR-0105); "" = the case's default.
+  const [caseLanguage, setCaseLanguage] = useState("");
   const [plannerModel, setPlannerModel] = useState("");
   const [gatewayDefault, setGatewayDefault] = useState("");
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
@@ -1820,6 +1829,7 @@ export function NewEvaluation() {
     caseIds,
     controlHarness,
     crossRepoIds,
+    caseLanguage,
     dryRun,
     enforceSkills,
     executorEffort,
@@ -1897,6 +1907,12 @@ export function NewEvaluation() {
 
   const varyingHarness = mode === "harness_evaluation" && factorKey === "harness";
 
+  // The language is a setting of one case (ADR-0105), and the launch config is
+  // shared by every case of the design: offered only for a single case picked
+  // by hand, so it never reaches a case that cannot run in it.
+  const languageCase =
+    !useSuite && caseIds.length === 1 ? (cases.find((row) => row.case_id === caseIds[0]) ?? null) : null;
+
   const buildLaunchConfig = (): RunConfigPayload => ({
     case_id: caseIds[0] ?? "",
     prompt_variant: promptVariant,
@@ -1906,6 +1922,7 @@ export function NewEvaluation() {
     // Only when one harness runs every arm: a design that varies the harness
     // would hand a claude flag to an arm that cannot take it.
     executor_effort: varyingHarness ? "" : executorEffort,
+    ...languageOverrides(languageCase, caseLanguage),
     // The one mode the web API accepts. Runs with objective validation score
     // themselves from it; the rest land in awaiting_manual_score.
     score_mode: "manual",
@@ -2319,7 +2336,7 @@ export function NewEvaluation() {
                 >
                   {HARNESS_OPTIONS.map((item) => (
                     <option key={item} value={item}>
-                      {item}
+                      {harnessLabel(item)}
                     </option>
                   ))}
                 </select>
@@ -2332,7 +2349,7 @@ export function NewEvaluation() {
                 >
                   {HARNESS_OPTIONS.map((item) => (
                     <option key={item} value={item}>
-                      {item}
+                      {harnessLabel(item)}
                     </option>
                   ))}
                 </select>
@@ -2353,7 +2370,7 @@ export function NewEvaluation() {
             >
               {HARNESS_OPTIONS.map((item) => (
                 <option key={item} value={item}>
-                  {item}
+                  {harnessLabel(item)}
                 </option>
               ))}
             </select>
@@ -2459,14 +2476,18 @@ export function NewEvaluation() {
             >
               {HARNESS_OPTIONS.map((item) => (
                 <option key={item} value={item}>
-                  {item}
+                  {harnessLabel(item)}
                 </option>
               ))}
             </select>
             {HOST_HARNESSES.has(harness) ? (
               <span className="muted small">
-                {m.runsHarnessCli(harness)}
-                {harness === "claude" ? m.claudeAuthHint : m.hostModeHint}
+                {m.runsHarnessCli(harnessCliName(harness))}
+                {harness === "claude"
+                  ? m.claudeAuthHint
+                  : API_KEY_HARNESSES.has(harness)
+                    ? m.apiKeyHint
+                    : m.hostModeHint}
               </span>
             ) : null}
           </label>
@@ -2496,6 +2517,7 @@ export function NewEvaluation() {
               value={executorEffort}
             />
           )}
+          <LanguagePicker caseRow={languageCase} onChange={setCaseLanguage} value={caseLanguage} />
           <ModelPicker
             allowNone
             label={m.plannerModelLabel}

@@ -27,6 +27,11 @@ export type CaseRecord = {
   origin_target_id?: string;
   /** Case data outside the form: grader requirements, starter dir, SWE data. */
   metadata_json?: CaseMetadata;
+  /**
+   * The interview languages the case can run in, default first (ADR-0105);
+   * `[]` for a case with one. Read-only: derived from its task.yaml.
+   */
+  languages?: string[];
 };
 
 /**
@@ -152,6 +157,10 @@ export type RunContext = {
   executor_model: string;
   /** Requested reasoning effort (ADR-0081); "" = the CLI default. Absent on older APIs. */
   executor_effort?: string;
+  /** Interview language asked for (ADR-0105); "" = the case's default. */
+  case_language?: string;
+  /** The language the run spoke, resolved; "" for a case with one language. */
+  language?: string;
   planner_model: string;
   target_repo_id: string;
   target_name: string;
@@ -167,6 +176,55 @@ export type RunContext = {
   // bound to each action, read from the grader's harvest of its InputMap.
   play_guide?: { goal: string; controls: [string, string][]; tips: string[] } | Record<string, never>;
   bound_keys?: Record<string, string[]>;
+  // A graded racing episode can be replayed on the run page (ADR-0103).
+  racing_replay?: boolean;
+  // A graded patient interview can be read turn by turn on the run page.
+  interview?: boolean;
+};
+
+/** One accepted ask of a graded patient interview, with the simulator's reply. */
+export type InterviewTurn = {
+  topic: string;
+  wording: string;
+  reply: string;
+  t?: number | null;
+};
+
+/** A graded patient interview, read from the grader's report only. */
+export type InterviewRecord = {
+  case_id: string;
+  form: string;
+  valid: boolean;
+  invalid_reason: string;
+  asks?: number | null;
+  par_asks?: number | null;
+  coverage?: number | null;
+  item_accuracy?: number | null;
+  submitted: boolean;
+  submission: Record<string, unknown> | null;
+  turns: InterviewTurn[];
+};
+
+/** The graded racing episode of a run: what the grader replayed (ADR-0103). */
+export type RacingReplayRecord = {
+  condition: {
+    seed: number;
+    tick_rate: number;
+    ticks_per_action: number;
+    countdown_ticks: number;
+    horizon_ticks: number;
+  };
+  controls: { throttle: number; brake: number; steer: number; reset: number }[];
+  metrics: {
+    finished?: number;
+    progress?: number;
+    collisions?: number;
+    resets?: number;
+    finish_time_seconds?: number;
+  };
+  ended_by: string;
+  par_seconds?: number | null;
+  checkpoints_total?: number | null;
 };
 
 export type RunEventRecord = {
@@ -219,6 +277,20 @@ export type ValidationRecord = {
     } | null;
     billing_mode?: string | null;
     detected_model?: string | null;
+    // antigravity_cli (ADR-0096): the Gemini API model the slug called, and
+    // what its list-price cost rests on. cost_source is then
+    // "api_list_price_estimate" (cost_usd filled) or "api_price_unknown".
+    api_model?: string | null;
+    thinking_level?: string | null;
+    cost_basis?: {
+      kind?: string;
+      model: string | null;
+      source: string;
+      as_of: string;
+      context: string;
+      tier?: string;
+    } | null;
+    cost_unknown_reason?: string | null;
   };
   effort: { steps?: number | null; interventions?: number | null };
   subjective: {
@@ -985,6 +1057,8 @@ export type ModelComparisonArm = {
   harness: string;
   executor_model: string;
   executor_effort: string;
+  /** Interview language every run of the arm used (ADR-0105); "" = default. */
+  case_language?: string;
   runs: ModelComparisonRun[];
   mean_pass_rate: number | null;
   best_pass_rate: number | null;
@@ -1028,6 +1102,8 @@ export type LaunchConfigSummary = {
   harness: string;
   executor_model: string | null;
   executor_effort?: string;
+  /** Interview language the experiment ran in (ADR-0105); part of the lock. */
+  case_language?: string;
   planner_model: string | null;
   prompt_variant: string;
   max_steps: number;
@@ -1571,6 +1647,8 @@ export type RunConfigPayload = {
   executor_model: string | null;
   /** Reasoning effort for the claude CLI (ADR-0081); "" or absent = the CLI default. */
   executor_effort?: string;
+  /** Interview language (ADR-0105); "" or absent = the case's default. */
+  case_language?: string;
   score_mode: string;
   max_steps: number;
   resume: boolean;
@@ -2038,8 +2116,21 @@ export type NativeConnectState = {
     | "ok"
     | "failed";
   /** Why a login failed: the provider refused it, the lab ran out of time,
-   * the network failed, or anything else. */
-  reason?: "rejected" | "timeout" | "connection" | "error";
+   * the network failed, or anything else. An API-key CLI's test (ADR-0096)
+   * adds why the provider refused the request: the key, quota, model, network
+   * or server, no key stored, or no CLI in the runner image. */
+  reason?:
+    | "rejected"
+    | "timeout"
+    | "connection"
+    | "error"
+    | "auth"
+    | "quota"
+    | "model"
+    | "network"
+    | "server"
+    | "no_key"
+    | "not_installed";
   /** The login attempt this record belongs to (one at a time). */
   attempt?: string;
   url?: string;
@@ -2056,12 +2147,68 @@ export type NativeConnectState = {
   answer?: string;
   model?: string;
   requested_model?: string;
+  /** API-key CLI test: the Gemini API model the requested slug resolves to. */
+  api_model?: string | null;
+  /** API-key CLI test: the CLI version the request ran on. */
+  cli_version?: string;
   seconds?: number;
+  updated_at?: number;
+  /** Antigravity sign-in (ADR-0097): the operator pastes Google's code. */
+  flow?: "paste_code";
+  /** Antigravity sign-in: the code was handed to agy, which is exchanging it. */
+  exchanging?: boolean;
+  /** Antigravity sign-in: the account agy reported, when it printed one. */
+  email?: string;
+  /** antigravity_cli test: which credential it ran on. */
+  auth?: "account" | "api_key" | "";
+};
+
+/** The Antigravity CLI's stored Google sign-in (ADR-0097): never a token. */
+export type AgyAccountStatus = {
+  connected: boolean;
+  email: string;
+  saved_at: number | null;
+  files: number;
+};
+
+/** Progress of the last save or removal of an API-key CLI's key (ADR-0096). */
+export type ApiKeyOpState = {
+  state: "idle" | "queued" | "saved" | "removed" | "failed";
+  error?: string;
+  /** The key's last characters ("…ab12"); never the key. */
+  key_hint?: string;
+  saved_at?: number;
   updated_at?: number;
 };
 
+/** Whether an API key is stored for a CLI: its masked tail, never its value. */
+export type ApiKeyStatus = {
+  configured: boolean;
+  hint: string | null;
+  saved_at: number | null;
+};
+
+/** One model slug an API-key CLI offers (`agy models`). */
+export type AgyModel = {
+  id: string;
+  label: string;
+  /** The Gemini API model the slug calls; null when the lab has not verified it. */
+  api_model: string | null;
+  thinking_level: string | null;
+};
+
+/** Progress and result of refreshing an API-key CLI's model list. */
+export type AgyModelsState = {
+  state: "idle" | "queued" | "running" | "ok" | "failed";
+  models?: AgyModel[];
+  refreshed_at?: number;
+  cli_version?: string;
+  error?: string;
+  source?: string;
+};
+
 export type NativeCliStatus = {
-  harness: "opencode" | "claude" | "codex" | "gemini";
+  harness: "opencode" | "claude" | "codex" | "gemini" | "antigravity_cli";
   lane: "docker" | "host";
   installed: boolean | null;
   version: string;
@@ -2071,12 +2218,30 @@ export type NativeCliStatus = {
   session: "connected" | "missing" | "incomplete" | "unreadable" | "api_key";
   auth_kind?: string | null;
   billing_mode: "subscription" | "api" | "gateway" | "unknown";
-  auth?: "gateway" | "token" | "subscription" | "unknown";
+  auth?: "gateway" | "token" | "subscription" | "api_key" | "unknown";
   connectable?: boolean;
   unavailable?: string | null;
   testable?: boolean;
   login?: NativeConnectState;
   last_test?: NativeConnectState;
+  // --- API-key CLIs only (antigravity_cli, ADR-0096) ---
+  /** False on a lane that refuses runs (host mode): the card says why. */
+  lane_supported?: boolean;
+  /** Who serves the requests: "gemini_api". */
+  provider?: string;
+  /** The key can be set from the UI (an API-key CLI). */
+  configurable?: boolean;
+  api_key?: ApiKeyStatus;
+  key_op?: ApiKeyOpState;
+  models?: AgyModelsState;
+  /** HARNESS_LAB_AGY_ALLOW_UNTRUSTED=1: runs on third-party code are allowed. */
+  untrusted_allowed?: boolean;
+  /** The slug the connection test uses unless another is picked. */
+  default_test_model?: string;
+  /** antigravity_cli: which credential runs use — the Google sign-in wins. */
+  agy_auth?: "account" | "api_key" | null;
+  /** antigravity_cli: the stored Google sign-in (ADR-0097). */
+  account?: AgyAccountStatus;
 };
 
 export type HealResult = {
@@ -2147,6 +2312,8 @@ export type LocalArchShape = {
   head_dim: number;
   sliding_window: number | null;
   swa_layers: number;
+  swa_kv_heads: number | null;
+  swa_head_dim: number | null;
 };
 
 export type LocalServedConfig = {
@@ -2321,6 +2488,76 @@ export type LocalServerTestResult = {
   reachable: boolean;
   models: LocalModelInfo[];
   error: string;
+  /** The server's version (Ollama's /api/version); "" when it does not say. */
+  version?: string;
+};
+
+/** One downloadable quantization of a model, and what each server is asked to pull (ADR-0101). */
+export type LocalHubQuant = {
+  name: string;
+  size_bytes: number | null;
+  ollama_model: string;
+  lmstudio_model: string;
+  /** Memory estimate at the default 32k load on the machine from step 1. */
+  verdict: LocalVerdict | null;
+  total_gb: number | null;
+  /** Largest context option that still fits; null when none does. */
+  fit_context: number | null;
+  /** One of the usual picks (Q4_K_M, Q8_0…): listed first. */
+  common: boolean;
+  /** Oldest Ollama that loads this file; "" = no known floor. */
+  min_ollama_version: string;
+};
+
+export type LocalHubModel = {
+  source: "curated" | "huggingface";
+  repo: string;
+  label: string;
+  params: string;
+  arch: string;
+  supports_tools: boolean | null;
+  downloads: number | null;
+  max_context: number | null;
+  quants: LocalHubQuant[];
+  note: string;
+  /** The repo ships its vision weights as a separate mmproj file. */
+  separate_projector: boolean;
+};
+
+export type LocalHubSearchResult = {
+  models: LocalHubModel[];
+  /** Set when Hugging Face could not be searched; the curated list still works. */
+  error: string;
+};
+
+export type LocalPullStatus = "downloading" | "completed" | "failed";
+
+export type LocalPullJob = {
+  id: string;
+  server_kind: LocalServerKind;
+  server_url: string;
+  model: string;
+  quantization: string;
+  status: LocalPullStatus;
+  total_bytes: number | null;
+  completed_bytes: number | null;
+  detail: string;
+  error: string;
+  /** After an Ollama download: did it load? "skipped" when another model was loaded. */
+  load_check: "" | "ok" | "failed" | "skipped";
+  load_error: string;
+};
+
+export type LocalPullStarted = {
+  job: LocalPullJob;
+  /** Lab runs on the host: a download shares its disk and network, so this only warns. */
+  guard: LocalGuardReport;
+};
+
+/** The 409 body `pulls` answers with when a download is already running on the host. */
+export type LocalPullBusyDetail = {
+  message: string;
+  job: LocalPullJob;
 };
 
 export type LocalLoadResult = {
@@ -2527,4 +2764,182 @@ export type MetricCriteria = {
     ceiling_or_floor_is_no_signal: boolean;
     where: string;
   };
+};
+
+// --- Ad hoc tasks on the operator's own repository (ADR-0095) ---------------
+
+/** The operator's folder, as the picker and the apply pipeline see it right now. */
+export type AdhocSource = {
+  path: string;
+  host_path: string;
+  is_repo: boolean;
+  branch: string;
+  head: string;
+  dirty: boolean;
+  dirty_files: string[];
+  remote_url: string;
+  /** Commits made since the task pinned its base, when known. */
+  head_moved_by?: number | null;
+};
+
+/** One ad hoc task: a prompt pinned to a commit of a folder on this machine. */
+export type AdhocTask = {
+  task_id: string;
+  title: string;
+  prompt: string;
+  source_path: string;
+  host_path: string;
+  branch: string;
+  base_commit: string;
+  target_id: string;
+  case_id: string;
+  setup_commands: string[];
+  validation_commands: string[];
+  /** Survives "delete unkept tasks". */
+  keep?: boolean;
+  /** The staged skill preselected in the run panel (ADR-0100). */
+  trial_skill?: string;
+  invoke_trial_skill?: boolean;
+  /** "owner/repo#N" when the task reviews a pull request (ADR-0100). */
+  pr_ref?: string;
+  /** The SHA the PR leaves its base at: the review range is `<this>...HEAD`. */
+  pr_base_ref?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdhocReviewDepth = "quick" | "standard" | "deep";
+
+/** What "delete unkept tasks" did: tasks still in use are skipped with the reason. */
+export type AdhocDeleteUnkeptResult = {
+  deleted: string[];
+  skipped: { task_id: string; reason: string }[];
+  bytes_freed: number;
+};
+
+/** A task row in the list, with the aggregates the list shows without opening it. */
+export type AdhocTaskSummary = AdhocTask & {
+  runs: number;
+  live_runs: number;
+  applied_run_id: string | null;
+  last_run_at: string | null;
+  total_cost_usd: number | null;
+};
+
+/** The task page: its metadata, every run, and the folder's live state. */
+export type AdhocTaskDetail = {
+  task: AdhocTask;
+  runs: AdhocRunRecord[];
+  source: AdhocSource;
+};
+
+/** One run of an ad hoc task: harness, model, metrics, decision and apply state. */
+/** What an ad hoc run's agent sees (ADR-0095): the repo alone, or the lab's harness at a profile. */
+export type AdhocHarnessLevel = "repo" | "minimal" | "full";
+
+export type AdhocRunRecord = {
+  run_id: string;
+  task_id: string;
+  state: RunState;
+  harness: string;
+  executor_model: string;
+  executor_effort?: string | null;
+  harness_level?: AdhocHarnessLevel;
+  /** Staged skills tried on top of the level. */
+  trial_skills?: string[];
+  /** Skills the agent was told to use. */
+  skills_invoked?: string[];
+  /** Content hash of each trial skill at launch: which version of it ran. */
+  trial_skill_hashes?: Record<string, string>;
+  created_at?: string | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  billed_tokens?: number | null;
+  cost_usd?: number | null;
+  estimated_cost_usd?: number | null;
+  cost_source?: string | null;
+  billing_mode?: string | null;
+  minutes?: number | null;
+  turns?: number | null;
+  tool_calls?: number | null;
+  files_changed?: number | null;
+  lines_added?: number | null;
+  lines_removed?: number | null;
+  decision: "pending" | "approved" | "rejected" | "discarded";
+  decision_reason?: string | null;
+  notes?: string | null;
+  apply_state: "none" | "applying" | "applied" | "undoing" | "undone" | "failed";
+  apply_error?: string | null;
+  applied_at?: string | null;
+  files_purged: boolean;
+  failure_reason?: string | null;
+  /** Days ad hoc files survive before the sweep deletes them; 7 when absent. */
+  files_retention_days?: number | null;
+  /** Whether the run's workspace is still on disk (sandbox, audit). */
+  has_workspace?: boolean;
+  /** The LLM judge's grade, when one was asked for; null otherwise. */
+  judge_score?: number | null;
+  judge_notes?: string;
+};
+
+/** One changed file in a run's patch. */
+export type AdhocPatchFile = {
+  path: string;
+  added: number;
+  removed: number;
+  status: "added" | "modified" | "deleted" | "renamed" | string;
+  binary: boolean;
+  flags: string[];
+};
+
+/** A run's clean patch: the unified diff, its files, and the apply command. */
+export type AdhocPatch = {
+  patch: string;
+  files: AdhocPatchFile[];
+  truncated: boolean;
+  /** True once the run's files were purged: only the file list remains. */
+  purged?: boolean;
+  /** The `git apply` command for the operator's own terminal. */
+  apply_command: string;
+};
+
+/** Read-only verdict on whether a run's patch can be applied right now. */
+export type AdhocApplyCheck = {
+  can_apply: boolean;
+  blockers: string[];
+  warnings: string[];
+  /** Null when the base commit is not in the folder's current history. */
+  head_moved_by: number | null;
+  overlapping_dirty: string[];
+};
+
+/** One category of disk usage, and how it is purged. */
+export type StorageCategory = {
+  key: string;
+  label: string;
+  bytes: number;
+  items: number;
+};
+
+export type StorageReport = {
+  total_bytes: number;
+  categories: StorageCategory[];
+  benchmark_light_candidates: { runs: number; bytes: number };
+  adhoc_expired: { runs: number; bytes: number };
+  adhoc_retention_days?: number;
+};
+
+export type StoragePurgeScope =
+  | "adhoc_expired"
+  | "adhoc_all_files"
+  | "benchmark_workspaces"
+  | "sandboxes";
+
+export type StoragePurgeResult = {
+  freed_bytes: number;
+  runs: number;
 };

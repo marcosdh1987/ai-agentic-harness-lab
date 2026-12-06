@@ -67,10 +67,13 @@ Kept for when a journey sends you there.
 | claude / opencode / codex: what each needs | [Harness adapters](harness-adapters.md), [claude & codex runbook](runbook-claude-codex.md) |
 | Small and self-hosted models | [Tune your local model](guide-local-models.md), [Small models](guide-small-models.md), [Local model runtime config](local-model-runtime-config.md), [Task sizing](task-sizing.md) |
 | Registered repositories | [Target repositories](guide-target-repositories.md), [What the lab can run](guide-runner-capabilities.md) |
+| A real task on your own repository: run, review, apply, compare cost | [Ad hoc tasks](guide-adhoc-tasks.md) |
+| Disk use and purges | [Ad hoc tasks → Storage page](guide-adhoc-tasks.md#storage-page) |
 | Skills | [Skill validation](guide-skill-validation.md), [Skills management](skills-management.md) |
 | Per-step reward and pruning the harness (RL-inspired) | [Per-step reward](guide-step-reward.md) |
 | Continuing a run | [Run continuation](guide-run-continuation.md) |
 | SWE-bench | [Curated set](swebench-curated-set.md) |
+| Healthtech cases (Build, Play, Judge) | [Healthtech cases](healthtech-cases.md) |
 | Run traces | [Langfuse](guide-langfuse-observability.md) |
 | What the lab does not do | [Known limitations](known-limitations.md), [SECURITY.md](../SECURITY.md) |
 | Why it is built this way | [Architecture decisions](adr/README.md) |
@@ -91,3 +94,7 @@ here is needed to use it.
 [Agentic scoring](agentic-scoring.md) ·
 [Harness lifecycle](harness-lifecycle/README.md) ·
 [Plans](plans/)
+
+- [Text gameplay episode contract and recorder](gameplay-episodes.md) — deterministic fixture, LM Studio actions and replay verification.
+
+- [Tidal Ring fixed racing gameplay](racing-gameplay.md) — human/text-model controls, scoring and recordings.

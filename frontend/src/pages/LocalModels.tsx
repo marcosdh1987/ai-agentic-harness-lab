@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ErrorBanner } from "../components/ErrorBanner";
 import { HelpPanel } from "../components/HelpPanel";
@@ -7,9 +7,11 @@ import type { HostGuardAction } from "../components/HostGuardModal";
 import { HostGuardModal } from "../components/HostGuardModal";
 import { InfoTooltip } from "../components/InfoTooltip";
 import { MemoryBar } from "../components/MemoryBar";
+import { ModelDownloads } from "../components/ModelDownloads";
 import { ServedConfigDiff } from "../components/ServedConfigDiff";
 import { Spinner } from "../components/Spinner";
 import { api, ApiError } from "../api";
+import { encodeArm, forgetModels } from "../components/guide/guideData";
 import { formatRunDate } from "../dates";
 import { defineMessages, useMessages } from "../i18n";
 import type {
@@ -70,12 +72,14 @@ const MESSAGES = defineMessages({
     header: {
       title: "Tune your local model",
       lede:
-        "Learn the parameters, estimate whether a configuration fits, apply it, and measure it — before spending 20–45 minutes on a real case."
+        "Run a model on your own machine, find a configuration that fits, test it in a few minutes, then try it with OpenCode on real work — before spending 20–45 minutes on a case."
     },
+    savedResults: "Saved results",
+    savedResultsHint: "Every test you ran, by machine and model, and real cases run on a local model.",
     help: {
       title: "How this page works",
       body:
-        "Five steps: your machine, your server, your model and configuration, load and test, and the result. Nothing is loaded until step 4, and loading, unloading or testing always checks first whether a lab run is using the same host."
+        "Five steps: your machine, your server, your model and configuration, load and test, and the result. Nothing is loaded until step 4, and loading, unloading or testing always checks first whether a lab run is using the same host. The result ends with two ways to try the model on real work: a benchmark case, or a task on your own code."
     },
     steps: {
       machine: "Your machine",
@@ -86,6 +90,10 @@ const MESSAGES = defineMessages({
     } as Record<StepKey, string>,
     machine: {
       heading: "Your machine",
+      intro:
+        "A quick pre-configuration: the lab cannot read your hardware from Docker, so it uses these figures only to estimate which models and contexts fit in memory. Pick your Mac or PC from the list (or the closest one) and go on — nothing is loaded or changed yet.",
+      fineTune: "Fine-tune the figures, save this machine (optional)",
+      next: "Next: your server",
       presetLabel: "Reference machine",
       presetCustom: "Other…",
       savedGroup: "My machines",
@@ -125,6 +133,43 @@ const MESSAGES = defineMessages({
     },
     server: {
       heading: "Your server",
+      intro:
+        "The program that runs the model on your machine and answers the lab over HTTP. LM Studio is a desktop app, the easiest start. Ollama is lighter and lives in the terminal.",
+      next: "Next: model & configuration",
+      setup: {
+        title: (name: string) => `No ${name} yet? Set it up in a few minutes`,
+        docs: "Official guide",
+        download: "Download",
+        modelsLink: "Models with tool use",
+        sizeHint: (gb: string) =>
+          `Your machine leaves about ${gb} GB for a model: pick one whose download is clearly smaller, so the context has room. 4-bit (Q4) versions are the usual choice.`,
+        lmstudio: [
+          "Download LM Studio and open it once.",
+          "Search and download a model with tool use (the hammer badge) — an agent needs it to edit files and run commands.",
+          "Developer tab → switch Status to Running, or run the command below. The address is http://localhost:1234."
+        ],
+        ollama: [
+          "Install Ollama: download the app (macOS, Windows) or run the command below (macOS, Linux).",
+          "Pull a model with tool use, e.g. ollama pull qwen3:8b.",
+          "Raise its context before you test: Ollama serves 4k by default and an agent needs at least 32k. In the app: Settings → Context length. In a terminal: start it with OLLAMA_CONTEXT_LENGTH=32768 ollama serve."
+        ],
+        lmstudioCommand: "lms server start",
+        ollamaCommand: "curl -fsSL https://ollama.com/install.sh | sh",
+        localhostNote:
+          "Same computer as the lab? Use localhost — the lab rewrites it to reach your machine from Docker. Another computer? Use its LAN address, and turn on Serve on Local Network (LM Studio) or set OLLAMA_HOST=0.0.0.0 (Ollama)."
+      },
+      forRuns: {
+        title: "Runs still use another server",
+        body: (url: string) =>
+          `The connection works, but this address could not be saved for agent runs${url ? `, which still go to ${url}` : ""}. Save it so OpenCode runs on the model you test here.`,
+        save: "Use this server for runs",
+        saving: "Saving…",
+        saved: (key: string, url: string, previous: string) =>
+          previous
+            ? `Saved for runs: ${key} = ${url} (it was ${previous}).`
+            : `Saved for runs: ${key} = ${url}.`,
+        inSync: "Runs use this same server."
+      },
       kind: "Server",
       url: "URL",
       urlPlaceholder: "http://192.168.0.10:1234",
@@ -190,7 +235,8 @@ const MESSAGES = defineMessages({
       unloadAnyway: "Unload anyway",
       runTests: "Run tests",
       running: "Running…",
-      noMachineNote: "Save the machine in step 1 to keep this test in the history.",
+      noMachineNote: "Every test is kept in Saved results, under this machine.",
+      autoMachineName: (gb: number) => `My machine · ${gb} GB`,
       refresh: "Refresh",
       testNames: {
         fit: "Fit",
@@ -223,6 +269,23 @@ const MESSAGES = defineMessages({
       compare: "Compare",
       notComparable: "Not comparable",
       useInNewEvaluation: "Use in New evaluation",
+      nextHeading: "Now try it on real work",
+      nextLede:
+        "A short test says the model fits and can call tools. Whether it is useful takes a real task: OpenCode drives your model as an agent, with the lab's harness, in an isolated copy.",
+      nextAgentFailed:
+        "The agent test did not pass: a real task will most likely fail too. Try a model with tool use, or a larger context, before spending time on it.",
+      nextServerMismatch: (url: string) =>
+        `Agent runs still go to ${url || "another server"}, which may not have this model. Save this server for runs first.`,
+      caseTitle: "A benchmark case",
+      caseBody:
+        "clinic-slots-t1: a small Python task with tests the agent did not write. One repetition takes 20–45 minutes on a laptop, and the verdict is objective.",
+      caseCta: "Run OpenCode on clinic-slots-t1",
+      adhocTitle: "Your own code",
+      adhocBody:
+        "Pick a folder on this machine and write what you want done. It runs on a copy; you review the change and apply it only if you like it.",
+      adhocCta: "Try it on your code",
+      advanced: "Advanced: open New evaluation with this model",
+      allResults: "See every saved result",
       promptTokens: "Prompt tokens",
       readSpeed: "Read tok/s",
       writeSpeed: "Write tok/s",
@@ -295,12 +358,14 @@ const MESSAGES = defineMessages({
     header: {
       title: "Optimizá tu modelo local",
       lede:
-        "Aprendé los parámetros, estimá si una configuración entra, aplicala y medila — antes de gastar 20 a 45 minutos en un caso real."
+        "Corré un modelo en tu propia máquina, encontrá una configuración que entre, probala en unos minutos y después usala con OpenCode en trabajo real — antes de gastar 20 a 45 minutos en un caso."
     },
+    savedResults: "Resultados guardados",
+    savedResultsHint: "Cada prueba que corriste, por máquina y modelo, y los casos reales corridos con un modelo local.",
     help: {
       title: "Cómo funciona esta página",
       body:
-        "Cinco pasos: tu máquina, tu servidor, tu modelo y configuración, cargar y probar, y el resultado. Nada se carga hasta el paso 4, y cargar, descargar o probar siempre revisa primero si una corrida del lab está usando el mismo host."
+        "Cinco pasos: tu máquina, tu servidor, tu modelo y configuración, cargar y probar, y el resultado. Nada se carga hasta el paso 4, y cargar, descargar o probar siempre revisa primero si una corrida del lab está usando el mismo host. El resultado termina con dos formas de probar el modelo en trabajo real: un caso del benchmark, o una tarea sobre tu propio código."
     },
     steps: {
       machine: "Tu máquina",
@@ -311,6 +376,10 @@ const MESSAGES = defineMessages({
     } as Record<StepKey, string>,
     machine: {
       heading: "Tu máquina",
+      intro:
+        "Una preconfiguración rápida: desde Docker el lab no puede leer tu hardware, así que usa estas cifras solo para estimar qué modelos y contextos entran en memoria. Elegí tu Mac o PC de la lista (o la más parecida) y seguí: todavía no se carga ni se cambia nada.",
+      fineTune: "Ajustar las cifras, guardar esta máquina (opcional)",
+      next: "Siguiente: tu servidor",
       presetLabel: "Máquina de referencia",
       presetCustom: "Otra…",
       savedGroup: "Mis máquinas",
@@ -350,6 +419,43 @@ const MESSAGES = defineMessages({
     },
     server: {
       heading: "Tu servidor",
+      intro:
+        "El programa que corre el modelo en tu máquina y le responde al lab por HTTP. LM Studio es una app de escritorio, lo más fácil para empezar. Ollama es más liviano y vive en la terminal.",
+      next: "Siguiente: modelo y configuración",
+      setup: {
+        title: (name: string) => `¿Todavía no tenés ${name}? Se instala en unos minutos`,
+        docs: "Guía oficial",
+        download: "Descargar",
+        modelsLink: "Modelos con uso de tools",
+        sizeHint: (gb: string) =>
+          `Tu máquina deja unos ${gb} GB para un modelo: elegí uno cuya descarga sea bastante más chica, así queda lugar para el contexto. Lo habitual son las versiones de 4 bits (Q4).`,
+        lmstudio: [
+          "Descargá LM Studio y abrilo una vez.",
+          "Buscá y descargá un modelo con uso de tools (el ícono del martillo): un agente lo necesita para editar archivos y correr comandos.",
+          "Pestaña Developer → poné Status en Running, o corré el comando de abajo. La dirección es http://localhost:1234."
+        ],
+        ollama: [
+          "Instalá Ollama: descargá la app (macOS, Windows) o corré el comando de abajo (macOS, Linux).",
+          "Bajá un modelo con uso de tools, por ejemplo ollama pull qwen3:8b.",
+          "Subile el contexto antes de probar: Ollama sirve 4k por defecto y un agente necesita al menos 32k. En la app: Settings → Context length. En la terminal: arrancalo con OLLAMA_CONTEXT_LENGTH=32768 ollama serve."
+        ],
+        lmstudioCommand: "lms server start",
+        ollamaCommand: "curl -fsSL https://ollama.com/install.sh | sh",
+        localhostNote:
+          "¿Misma computadora que el lab? Usá localhost: el lab lo reescribe para llegar a tu máquina desde Docker. ¿Otra computadora? Usá su dirección en la red local, y activá Serve on Local Network (LM Studio) o poné OLLAMA_HOST=0.0.0.0 (Ollama)."
+      },
+      forRuns: {
+        title: "Las corridas todavía usan otro servidor",
+        body: (url: string) =>
+          `La conexión funciona, pero no se pudo guardar esta dirección para las corridas del agente${url ? `, que siguen yendo a ${url}` : ""}. Guardala para que OpenCode corra con el modelo que probás acá.`,
+        save: "Usar este servidor para las corridas",
+        saving: "Guardando…",
+        saved: (key: string, url: string, previous: string) =>
+          previous
+            ? `Guardado para las corridas: ${key} = ${url} (antes era ${previous}).`
+            : `Guardado para las corridas: ${key} = ${url}.`,
+        inSync: "Las corridas usan este mismo servidor."
+      },
       kind: "Servidor",
       url: "URL",
       urlPlaceholder: "http://192.168.0.10:1234",
@@ -415,7 +521,8 @@ const MESSAGES = defineMessages({
       unloadAnyway: "Descargar de todos modos",
       runTests: "Correr pruebas",
       running: "Corriendo…",
-      noMachineNote: "Guardá la máquina en el paso 1 para conservar esta prueba en el historial.",
+      noMachineNote: "Cada prueba queda en Resultados guardados, bajo esta máquina.",
+      autoMachineName: (gb: number) => `Mi máquina · ${gb} GB`,
       refresh: "Actualizar",
       testNames: {
         fit: "Entra",
@@ -448,6 +555,23 @@ const MESSAGES = defineMessages({
       compare: "Comparar",
       notComparable: "No comparables",
       useInNewEvaluation: "Usar en Nueva evaluación",
+      nextHeading: "Ahora probalo en trabajo real",
+      nextLede:
+        "Una prueba corta dice que el modelo entra y sabe llamar tools. Si sirve o no lo dice una tarea real: OpenCode maneja tu modelo como agente, con el arnés del lab, en una copia aislada.",
+      nextAgentFailed:
+        "La prueba de agente no pasó: lo más probable es que una tarea real también falle. Probá un modelo con uso de tools, o más contexto, antes de invertirle tiempo.",
+      nextServerMismatch: (url: string) =>
+        `Las corridas del agente todavía van a ${url || "otro servidor"}, que puede no tener este modelo. Guardá este servidor para las corridas primero.`,
+      caseTitle: "Un caso del benchmark",
+      caseBody:
+        "clinic-slots-t1: una tarea chica en Python con tests que el agente no escribió. Una repetición tarda 20 a 45 minutos en una notebook, y el veredicto es objetivo.",
+      caseCta: "Correr OpenCode en clinic-slots-t1",
+      adhocTitle: "Tu propio código",
+      adhocBody:
+        "Elegí una carpeta de esta máquina y escribí qué querés que haga. Corre sobre una copia; revisás el cambio y lo aplicás solo si te gusta.",
+      adhocCta: "Probalo sobre tu código",
+      advanced: "Avanzado: abrir Nueva evaluación con este modelo",
+      allResults: "Ver todos los resultados guardados",
       promptTokens: "Tokens de prompt",
       readSpeed: "Tok/s lectura",
       writeSpeed: "Tok/s escritura",
@@ -517,6 +641,51 @@ const MESSAGES = defineMessages({
     }
   }
 });
+
+/**
+ * Official setup pages for each server (checked 2026-11-23). The page links
+ * out rather than copying install instructions that change with every release.
+ */
+const SERVER_LINKS: Record<LocalServerKind, { name: string; download: string; docs: string; models: string }> = {
+  lmstudio: {
+    name: "LM Studio",
+    download: "https://lmstudio.ai/download",
+    docs: "https://lmstudio.ai/docs/developer/core/server",
+    models: "https://lmstudio.ai/models"
+  },
+  ollama: {
+    name: "Ollama",
+    download: "https://ollama.com/download",
+    docs: "https://docs.ollama.com/quickstart",
+    models: "https://ollama.com/search?c=tools"
+  }
+};
+
+/** The `.env` key agent runs read for each server (Settings → Local runtimes). */
+const RUNS_ENV_KEY: Record<LocalServerKind, string> = {
+  lmstudio: "LMSTUDIO_BASE_URL",
+  ollama: "OLLAMA_BASE_URL"
+};
+
+/** The first rung of the clinic ladder: the real case a local model tries first. */
+const FIRST_REAL_CASE = "clinic-slots-t1";
+
+/**
+ * The OpenAI-style address agent runs need: scheme, host and port, plus `/v1`
+ * (`http://localhost:1234` → `http://localhost:1234/v1`). Mirrors the backend's
+ * `host_root`, which accepts an empty path, `/v1` or `/api`.
+ */
+function runsBaseUrl(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  const root = trimmed.replace(/\/(v1|api)$/, "");
+  return `${root}/v1`;
+}
+
+/** Two addresses name the same server once both are in their `/v1` form. */
+function sameServer(a: string, b: string): boolean {
+  return Boolean(a) && Boolean(b) && runsBaseUrl(a).toLowerCase() === runsBaseUrl(b).toLowerCase();
+}
 
 const OS_COMMANDS: Record<"macos" | "linux" | "windows", string> = {
   macos: "system_profiler SPHardwareDataType | grep Memory",
@@ -611,6 +780,10 @@ export function LocalModels() {
   const [serverUrl, setServerUrl] = useState("");
   const [testingServer, setTestingServer] = useState(false);
   const [serverTest, setServerTest] = useState<LocalServerTestResult | null>(null);
+  // What agent runs read today (LMSTUDIO_BASE_URL / OLLAMA_BASE_URL): the
+  // tests here use `serverUrl`, runs use this, and the page says when they differ.
+  const [runsUrls, setRunsUrls] = useState<Record<LocalServerKind, string>>({ lmstudio: "", ollama: "" });
+  const [savingRunsUrl, setSavingRunsUrl] = useState(false);
 
   // --- Step 3: model & configuration -------------------------------------
   const [modelId, setModelId] = useState("");
@@ -700,6 +873,15 @@ export function LocalModels() {
         setLoadConfig(defaultLoadConfig(ref, null));
       })
       .catch(() => setError(m.unableToLoad));
+    api
+      .readEnvSettings()
+      .then((env) => {
+        const valueOf = (key: string) => env.items.find((item) => item.key === key)?.value ?? "";
+        setRunsUrls({ lmstudio: valueOf(RUNS_ENV_KEY.lmstudio), ollama: valueOf(RUNS_ENV_KEY.ollama) });
+      })
+      .catch(() => {
+        // Settings unreadable: the "use for runs" panel still offers the save.
+      });
   }, []);
 
   // A model, server or server kind change means the operator left step 4
@@ -945,16 +1127,42 @@ export function LocalModels() {
     setTestingServer(true);
     setError(null);
     setServerTest(null);
+    const kind = serverKind;
+    const url = serverUrl.trim();
     api.local
-      .testServer(serverKind, serverUrl.trim())
+      .testServer(kind, url)
       .then((result) => {
         setServerTest(result);
         if (!result.reachable) {
           setError(result.error || m.server.unreachableHint);
+          return;
+        }
+        // A server that answers is the one the operator means: keep it for
+        // agent runs too, so a model tested here is the model a run gets and
+        // the next visit opens on this address (2026-11-23, ADR-0099).
+        if (!sameServer(url, runsUrls[kind])) {
+          saveForRuns(kind, url);
         }
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setTestingServer(false));
+  };
+
+  // After a download: list the server's models again, quietly, so the new one
+  // shows up in the table without the connection test's reset and save.
+  const handleRefreshServerModels = () => {
+    if (!serverTest?.reachable) {
+      return;
+    }
+    const { kind, url } = serverTest;
+    api.local
+      .testServer(kind, url)
+      .then((result) => {
+        if (result.reachable) {
+          setServerTest(result);
+        }
+      })
+      .catch(() => undefined);
   };
 
   const runGuardedAction = (action: HostGuardAction, run: (ack: boolean) => Promise<void>) => {
@@ -1049,6 +1257,54 @@ export function LocalModels() {
       .finally(() => setUnloadBusy(false));
   };
 
+  /**
+   * The saved machine this test is filed under. The backend keeps a finished
+   * test in the history only for a saved machine, and step 1 no longer asks
+   * anyone to save one (2026-11-23), so a test without one would vanish. Reuse
+   * a saved machine with the same figures, else save these figures under the
+   * reference machine's name (or "My machine · N GB").
+   */
+  const ensureMachine = (): Promise<LocalMachine | null> => {
+    if (machine) return Promise.resolve(machine);
+    const same = savedMachines.find(
+      (item) =>
+        item.memory_kind === memoryKind &&
+        item.gpu_gb === gpuGb &&
+        item.ram_gb === ramGb &&
+        item.reserve_gb === reserveGb &&
+        item.gpu_wired_fraction === wiredFraction
+    );
+    if (same) {
+      setMachineName(same.name);
+      setPresetId(`${SAVED_MACHINE_PREFIX}${same.id}`);
+      return Promise.resolve(same);
+    }
+    const preset = reference?.machines.find((item) => item.id === presetId);
+    const base = machineName.trim() || preset?.label || m.testStep.autoMachineName(gpuGb);
+    const taken = new Set(savedMachines.map((item) => item.name));
+    let name = base;
+    for (let n = 2; taken.has(name); n += 1) name = `${base} (${n})`;
+    return api.local
+      .createMachine({
+        name,
+        memory_kind: memoryKind,
+        gpu_gb: gpuGb,
+        ram_gb: ramGb,
+        reserve_gb: reserveGb,
+        gpu_wired_fraction: wiredFraction,
+        bandwidth_gbs: bandwidthGbs ? Number(bandwidthGbs) : null,
+        notes: ""
+      })
+      .then((created) => {
+        setSavedMachines((current) => [created, ...current]);
+        setMachineName(created.name);
+        setPresetId(`${SAVED_MACHINE_PREFIX}${created.id}`);
+        return created;
+      })
+      // Not worth blocking a test on: it runs, it just is not kept.
+      .catch(() => null);
+  };
+
   const handleRunTests = (acknowledgeGuard = false) => {
     if (!selectedModel || (!evaluateOnly && !loadResult)) {
       return Promise.resolve();
@@ -1056,18 +1312,20 @@ export function LocalModels() {
     setTestingBusy(true);
     setError(null);
     setNotLoaded(null);
-    return api.local
-      .startTests(
-        serverKind,
-        serverUrl.trim(),
-        selectedModel,
-        loadConfig,
-        machineSpec,
-        loadResult?.served ?? EMPTY_SERVED_CONFIG,
-        acknowledgeGuard,
-        machine ? machine.id : null,
-        estimate,
-        evaluateOnly
+    return ensureMachine()
+      .then((filedUnder) =>
+        api.local.startTests(
+          serverKind,
+          serverUrl.trim(),
+          selectedModel,
+          loadConfig,
+          machineSpec,
+          loadResult?.served ?? EMPTY_SERVED_CONFIG,
+          acknowledgeGuard,
+          filedUnder ? filedUnder.id : null,
+          estimate,
+          evaluateOnly
+        )
       )
       .then((session) => {
         pollFailures.current = 0;
@@ -1187,6 +1445,38 @@ export function LocalModels() {
       .catch((err: Error) => setError(err.message));
   };
 
+  /**
+   * Write `address` (in its `/v1` form) as the server agent runs use for
+   * `kind`. Called on every successful connection test whose address differs
+   * from the saved one, and by the retry button when that write failed.
+   */
+  function saveForRuns(kind: LocalServerKind, address: string) {
+    const key = RUNS_ENV_KEY[kind];
+    const url = runsBaseUrl(address);
+    const previous = runsUrls[kind];
+    setSavingRunsUrl(true);
+    api
+      .writeEnvSettings({ [key]: url })
+      .then(() => {
+        setRunsUrls((current) => ({ ...current, [kind]: url }));
+        setNotice(m.server.forRuns.saved(key, url, previous));
+        return forgetModels();
+      })
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setSavingRunsUrl(false));
+  }
+
+  const handleUseForRuns = () => {
+    setError(null);
+    saveForRuns(serverKind, serverUrl);
+  };
+
+  // OpenCode on this server's model: the arm the guided flows read
+  // (`opencode|lmstudio/<id>`), so the next page opens with it chosen.
+  const localArm = modelId ? encodeArm("opencode", `${serverKind}/${modelId}`) : "";
+  const runsInSync = sameServer(serverUrl, runsUrls[serverKind]);
+  const agentResult = testSession?.results.find((result) => result.name === "agent");
+
   const handleUseInNewEvaluation = () => {
     navigate(`/evaluate/new?executor=${serverKind}/${encodeURIComponent(modelId)}`);
   };
@@ -1214,6 +1504,13 @@ export function LocalModels() {
       <HelpPanel title={m.help.title}>
         <p>{m.help.body}</p>
       </HelpPanel>
+
+      <p className="local-results-link muted small">
+        <Link className="secondary" to="/local/results">
+          {m.savedResults} →
+        </Link>
+        <span>{m.savedResultsHint}</span>
+      </p>
 
       <ol className="stepper">
         {STEPS.map((item, index) => (
@@ -1315,6 +1612,7 @@ export function LocalModels() {
             <div className="panel-head">
               <h2>{m.machine.heading}</h2>
             </div>
+            <p className="callout local-tune-intro">{m.machine.intro}</p>
             <div className="form-grid">
               <label className="field">
                 <span>{m.machine.presetLabel}</span>
@@ -1412,7 +1710,8 @@ export function LocalModels() {
             </div>
           </div>
 
-          <div className="panel">
+          <details className="panel local-tune-more">
+            <summary>{m.machine.fineTune}</summary>
             <div className="panel-head">
               <h3>{m.machine.commandsHeading}</h3>
             </div>
@@ -1434,9 +1733,6 @@ export function LocalModels() {
                 </div>
               ))}
             </div>
-          </div>
-
-          <div className="panel">
             <div className="panel-head">
               <h3>{m.machine.saveLabel}</h3>
             </div>
@@ -1478,11 +1774,11 @@ export function LocalModels() {
                 </ul>
               </>
             ) : null}
-          </div>
+          </details>
 
           <div className="toolbar">
             <button className="primary" onClick={() => setStep("server")} type="button">
-              {m.steps.server}
+              {m.machine.next}
             </button>
           </div>
         </div>
@@ -1494,6 +1790,7 @@ export function LocalModels() {
             <div className="panel-head">
               <h2>{m.server.heading}</h2>
             </div>
+            <p className="muted">{m.server.intro}</p>
             <div className="form-grid">
               <label className="field">
                 <span>{m.server.kind}</span>
@@ -1534,6 +1831,17 @@ export function LocalModels() {
             </div>
           </div>
 
+          {!serverTest?.reachable ? (
+            <ServerSetupHelp
+              availableGb={
+                memoryKind === "unified" ? gpuGb * wiredFraction - reserveGb : gpuGb - reserveGb
+              }
+              kind={serverKind}
+              messages={m}
+              onCopied={() => setNotice(m.machine.copied)}
+            />
+          ) : null}
+
           {serverTest && !serverTest.reachable ? (
             <div className="callout callout--danger">
               <div>
@@ -1542,6 +1850,27 @@ export function LocalModels() {
                 <p className="muted small">{serverUrl}</p>
               </div>
             </div>
+          ) : null}
+
+          {serverTest && serverTest.reachable && !savingRunsUrl ? (
+            runsInSync ? (
+              <p className="callout callout--ok">{m.server.forRuns.inSync}</p>
+            ) : (
+              <div className="callout callout--warning local-runs-url">
+                <div>
+                  <strong>{m.server.forRuns.title}</strong>
+                  <p>{m.server.forRuns.body(runsUrls[serverKind])}</p>
+                </div>
+                <button
+                  className="secondary"
+                  disabled={savingRunsUrl}
+                  onClick={handleUseForRuns}
+                  type="button"
+                >
+                  {savingRunsUrl ? m.server.forRuns.saving : m.server.forRuns.save}
+                </button>
+              </div>
+            )
           ) : null}
 
           {serverTest && serverTest.reachable ? (
@@ -1592,6 +1921,17 @@ export function LocalModels() {
             </div>
           ) : null}
 
+          {serverTest && serverTest.reachable ? (
+            <ModelDownloads
+              downloadedIds={serverTest.models.map((item) => item.id)}
+              kind={serverTest.kind}
+              machine={machineSpec}
+              onDownloaded={handleRefreshServerModels}
+              serverVersion={serverTest.version ?? ""}
+              url={serverTest.url}
+            />
+          ) : null}
+
           <div className="toolbar">
             <button
               className="primary"
@@ -1599,7 +1939,7 @@ export function LocalModels() {
               onClick={() => setStep("config")}
               type="button"
             >
-              {m.steps.config}
+              {m.server.next}
             </button>
           </div>
         </div>
@@ -1881,7 +2221,7 @@ export function LocalModels() {
                 {testingBusy ? m.testStep.running : m.testStep.runTests}
               </button>
             </div>
-            {!machine ? <p className="muted small">{m.testStep.noMachineNote}</p> : null}
+            <p className="muted small">{m.testStep.noMachineNote}</p>
 
             {testSession ? (
               <div className="local-test-progress">
@@ -1992,10 +2332,59 @@ export function LocalModels() {
               <p className="muted small">{m.testStep.noMachineNote}</p>
             )}
 
-            <div className="toolbar">
-              <button className="secondary" onClick={handleUseInNewEvaluation} type="button">
-                {m.resultStep.useInNewEvaluation}
-              </button>
+            <div className="panel local-next">
+              <div className="panel-head">
+                <h3>{m.resultStep.nextHeading}</h3>
+              </div>
+              <p className="muted">{m.resultStep.nextLede}</p>
+              {agentResult && agentResult.verdict === "fail" ? (
+                <p className="callout callout--warning">{m.resultStep.nextAgentFailed}</p>
+              ) : null}
+              {!runsInSync ? (
+                // A run here would reach another server, which may not have
+                // this model: the fix replaces the links instead of sitting
+                // above them (the 2026-11-23 report: qwen3-vl-8b tested on
+                // 127.0.0.1, run against a LAN box without it).
+                <div className="callout callout--warning local-runs-url">
+                  <p>{m.resultStep.nextServerMismatch(runsUrls[serverKind])}</p>
+                  <button
+                    className="primary"
+                    disabled={savingRunsUrl}
+                    onClick={handleUseForRuns}
+                    type="button"
+                  >
+                    {savingRunsUrl ? m.server.forRuns.saving : m.server.forRuns.save}
+                  </button>
+                </div>
+              ) : (
+              <div className="local-next-cards">
+                <div className="card">
+                  <h4>{m.resultStep.caseTitle}</h4>
+                  <p className="muted small">{m.resultStep.caseBody}</p>
+                  <Link
+                    className="primary"
+                    to={`/flows/models?vary=models&case=${FIRST_REAL_CASE}&first=${encodeURIComponent(localArm)}`}
+                  >
+                    {m.resultStep.caseCta}
+                  </Link>
+                </div>
+                <div className="card">
+                  <h4>{m.resultStep.adhocTitle}</h4>
+                  <p className="muted small">{m.resultStep.adhocBody}</p>
+                  <Link className="secondary" to={`/adhoc?arm=${encodeURIComponent(localArm)}`}>
+                    {m.resultStep.adhocCta}
+                  </Link>
+                </div>
+              </div>
+              )}
+              <div className="toolbar">
+                <Link className="button-link" to="/local/results">
+                  {m.resultStep.allResults}
+                </Link>
+                <button className="button-link" onClick={handleUseInNewEvaluation} type="button">
+                  {m.resultStep.advanced}
+                </button>
+              </div>
             </div>
 
             <div className="panel subtle">
@@ -2111,6 +2500,62 @@ export function LocalModels() {
         </div>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Step 2's "no server yet?" box: three steps, one command and the official
+ * pages for the server picked above. Shown until a connection test succeeds.
+ */
+function ServerSetupHelp({
+  kind,
+  availableGb,
+  messages,
+  onCopied
+}: {
+  kind: LocalServerKind;
+  availableGb: number;
+  messages: (typeof MESSAGES)["en"];
+  onCopied: () => void;
+}) {
+  const links = SERVER_LINKS[kind];
+  const text = messages.server.setup;
+  const command = kind === "lmstudio" ? text.lmstudioCommand : text.ollamaCommand;
+  return (
+    <details className="panel local-setup" open>
+      <summary>{text.title(links.name)}</summary>
+      <ol className="local-setup-steps">
+        {text[kind].map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ol>
+      <div className="local-setup-command">
+        <pre className="command-preview">{command}</pre>
+        <button
+          className="secondary"
+          onClick={() => {
+            void navigator.clipboard.writeText(command);
+            onCopied();
+          }}
+          type="button"
+        >
+          {messages.machine.copy}
+        </button>
+      </div>
+      {availableGb > 0 ? <p className="muted small">{text.sizeHint(availableGb.toFixed(0))}</p> : null}
+      <p className="muted small">{text.localhostNote}</p>
+      <p className="local-setup-links">
+        <a href={links.download} rel="noreferrer" target="_blank">
+          {text.download} {links.name} ↗
+        </a>
+        <a href={links.docs} rel="noreferrer" target="_blank">
+          {text.docs} ↗
+        </a>
+        <a href={links.models} rel="noreferrer" target="_blank">
+          {text.modelsLink} ↗
+        </a>
+      </p>
+    </details>
   );
 }
 

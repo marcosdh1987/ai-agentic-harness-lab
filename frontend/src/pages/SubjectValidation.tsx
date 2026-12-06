@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, ApiError } from "../api";
+import { languageOverrides } from "../caseLanguages.mjs";
 import { EffortPicker } from "../components/EffortPicker";
+import { LanguagePicker } from "../components/LanguagePicker";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { HelpPanel } from "../components/HelpPanel";
@@ -20,7 +22,14 @@ import {
   IconX
 } from "../components/icons";
 import { defineMessages, useMessages } from "../i18n";
-import { HARNESS_NATIVE_MODELS, HARNESS_OPTIONS, HOST_HARNESSES } from "../harnesses";
+import {
+  API_KEY_HARNESSES,
+  HARNESS_NATIVE_MODELS,
+  HARNESS_OPTIONS,
+  HOST_HARNESSES,
+  harnessCliName,
+  harnessLabel
+} from "../harnesses";
 import type {
   CaseRecord,
   DroppedCommand,
@@ -236,6 +245,7 @@ const MESSAGES = defineMessages({
         "host mode (make app-host).",
       hostModeNote:
         "Uses your plan, not an API key: sign in once with make auth-codex or make auth-gemini (Docker or host mode).",
+      apiKeyNote: "Runs on a Gemini API key, per-token API billing: configure it once in System → Agent CLIs (Docker only).",
       executorModel: "Executor model",
       remove: "Remove",
       addArm: "Add an arm",
@@ -510,6 +520,7 @@ const MESSAGES = defineMessages({
         "o en modo host (make app-host).",
       hostModeNote:
         "Usa tu plan, no una API key: iniciá sesión una vez con make auth-codex o make auth-gemini (Docker o modo host).",
+      apiKeyNote: "Corre con una API key de Gemini, facturación de la API por token: configurala una vez en Sistema → CLIs de agentes (solo Docker).",
       executorModel: "Modelo ejecutor",
       remove: "Quitar",
       addArm: "Agregar un brazo",
@@ -712,6 +723,9 @@ export function SubjectValidation() {
 
   // Step 2 — what success is.
   const [existingCases, setExistingCases] = useState<CaseRecord[]>([]);
+  // Interview language every arm runs in (ADR-0105), for a case that offers
+  // several; "" otherwise. A case created on this page offers one.
+  const [caseLanguage, setCaseLanguage] = useState("");
   const [caseMode, setCaseMode] = useState<"existing" | "new">("existing");
   const [caseSearch, setCaseSearch] = useState("");
   const [promptVariant, setPromptVariant] = useState("default");
@@ -794,6 +808,12 @@ export function SubjectValidation() {
       return matchId || matchName || matchDesc || matchTags;
     });
   }, [existingCases, caseSearch]);
+
+  // The case the arms run on, when it is one already in the catalog.
+  const selectedCaseRow = useMemo(
+    () => existingCases.find((row) => row.case_id === caseId) ?? null,
+    [existingCases, caseId]
+  );
 
   const selectExistingCase = (c: CaseRecord) => {
     setCaseId(c.case_id);
@@ -1091,7 +1111,9 @@ export function SubjectValidation() {
                 executor_model: arm.executorModel || null,
                 // Only when set: an arm at the CLI default carries no effort,
                 // exactly like every run before effort existed.
-                ...(arm.effort ? { executor_effort: arm.effort } : {})
+                ...(arm.effort ? { executor_effort: arm.effort } : {}),
+                // Held in every arm, so the arms differ only by what they test.
+                ...languageOverrides(selectedCaseRow, caseLanguage)
               }
             }))
           });
@@ -1731,6 +1753,7 @@ export function SubjectValidation() {
             <span className="muted">{m.armsPanel.noBaseline}</span>
           </div>
           <p className="muted">{m.armsPanel.intro}</p>
+          <LanguagePicker caseRow={selectedCaseRow} onChange={setCaseLanguage} value={caseLanguage} />
           <ul className="pick-list arm-list">
             {arms.map((arm, index) => (
               <li className="panel subtle" key={`${arm.harness}-${index}`}>
@@ -1757,16 +1780,18 @@ export function SubjectValidation() {
                     >
                       {HARNESS_OPTIONS.map((option) => (
                         <option key={option} value={option}>
-                          {option}
+                          {harnessLabel(option)}
                         </option>
                       ))}
                     </select>
                     {HOST_HARNESSES.has(arm.harness) ? (
                       <span className="muted small">
-                        {m.armsPanel.runsNativeAuth(arm.harness)}
+                        {m.armsPanel.runsNativeAuth(harnessCliName(arm.harness))}
                         {arm.harness === "claude"
                           ? m.armsPanel.claudeAuthNote
-                          : m.armsPanel.hostModeNote}
+                          : API_KEY_HARNESSES.has(arm.harness)
+                            ? m.armsPanel.apiKeyNote
+                            : m.armsPanel.hostModeNote}
                       </span>
                     ) : null}
                   </label>

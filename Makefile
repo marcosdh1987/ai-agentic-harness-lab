@@ -145,7 +145,7 @@ fix-force:
 test:
 	@echo "🧪 Running tests with coverage..."
 	@if [ ! -d .venv ]; then make install; fi
-	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src pytest tests/ --cov=src --cov-report=html --cov-report=term-missing
+	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src pytest tests/ -n auto --cov=src --cov-report=html --cov-report=term-missing
 	@echo "✅ Tests completed! See report in htmlcov/index.html"
 
 # Run specific tests
@@ -259,7 +259,7 @@ bench-audit:
 improve:
 	@[ -n "$(RUN)" ] || { echo "❌ RUN is required. Example: RUN=tetris-v1-K-004"; exit 1; }
 	@set -a; [ -f .env ] && . ./.env; set +a; \
-	uv run python scripts/lab_improve.py \
+	$(LAB_PY) scripts/lab_improve.py \
 		--run $(RUN) \
 		$(if $(IMPROVE_MODEL),--model $(IMPROVE_MODEL),) \
 		$(if $(IMPROVE_STRICTNESS),--strictness $(IMPROVE_STRICTNESS),) \
@@ -429,7 +429,11 @@ app-up:
 	@echo "🚀 Starting local web app stack..."
 	@mkdir -p "$(AUTH_DIR)" && chmod 700 "$(AUTH_DIR)"
 	@docker compose build runner sandbox
-	@docker compose --profile dev up -d --build api worker worker-parallel worker-interactive redis frontend
+	@# The three workers share one image (harness-lab-worker:latest). `up --build`
+	@# built it once per worker, in parallel, and the second export failed with
+	@# "already exists". Build each image once, then start without building.
+	@docker compose --profile dev build api worker frontend game-runtime
+	@docker compose --profile dev up -d api worker worker-parallel worker-interactive redis frontend
 	@if [ "$$HARNESS_LAB_API_BIND_ADDR" = "0.0.0.0" ] \
 		&& ! grep -qs '^HARNESS_LAB_ADMIN_PASSWORD_HASH=.\+' .env; then \
 		echo "⚠️  API published on 0.0.0.0:$${HARNESS_LAB_API_PORT:-8009} with NO authentication —"; \
@@ -465,8 +469,9 @@ app-up-prod:
 	@grep -qs '^HARNESS_LAB_ADMIN_PASSWORD_HASH=.\+' .env \
 		|| echo "⚠️  No admin password set — the UI is open. Run: make set-password"
 	@docker compose build runner sandbox
+	@docker compose --profile prod build api worker frontend-prod game-runtime
 	@HARNESS_LAB_API_BIND_ADDR=127.0.0.1 \
-		docker compose --profile prod up -d --build api worker worker-parallel worker-interactive redis frontend-prod
+		docker compose --profile prod up -d api worker worker-parallel worker-interactive redis frontend-prod
 	@echo "✅ http://localhost:8080 (set HARNESS_LAB_BIND_ADDR=0.0.0.0 for LAN access)"
 
 app-down-prod:
@@ -482,7 +487,9 @@ backup:
 	@paths=""; for p in $(BACKUP_PATHS); do [ -e "$$p" ] && paths="$$paths $$p"; done; \
 		[ -n "$$paths" ] || { echo "nothing to back up"; exit 1; }; \
 		archive=$(BACKUP_DIR)/harness-lab-$$(date +%Y%m%d-%H%M%S).tar.gz; \
-		tar czf "$$archive" --exclude='data/runs/*/workspace' $$paths; \
+		tar czf "$$archive" --exclude='data/runs/*/workspace' \
+			--exclude='data/runs/*/agy-home' --exclude='data/runs/*/agy-exchange' \
+			--exclude='data/runs/*/session' $$paths; \
 		echo "✅ $$archive ($$(du -h "$$archive" | cut -f1))"
 
 # Host mode: run the worker/API on the HOST with the subprocess backend so the
@@ -613,7 +620,7 @@ app-smoke-test:
 # CASES defaults to every active case; REPS defaults to 2 (a judgement).
 ladder:
 	@[ -n "$(MODEL)" ] || { echo "❌ MODEL is required. Example: MODEL=claude-haiku-4-5-20251001"; exit 1; }
-	@uv run python scripts/ladder.py $(if $(CASES),--cases $(CASES),) --model $(MODEL) --harness $(or $(HARNESS),claude) --reps $(or $(REPS),2) $(if $(LAUNCH),--launch,)
+	@$(LAB_PY) scripts/ladder.py $(if $(CASES),--cases $(CASES),) --model $(MODEL) --harness $(or $(HARNESS),claude) --reps $(or $(REPS),2) $(if $(LAUNCH),--launch,)
 
 # Lab scripts that open the database run inside the api container while the
 # stack is up: on the Docker Desktop bind mount, SQLite's WAL index is not shared
@@ -785,7 +792,7 @@ check:
 	@. $(VENV_DIR)/bin/activate && ruff check src/ tests/ scripts/
 	@. $(VENV_DIR)/bin/activate && bandit -r src/ tests/ scripts/ -ll -q
 	@. $(VENV_DIR)/bin/activate && mypy src/ scripts/
-	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src pytest tests/ --cov=src --cov-report=term-missing
+	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src pytest tests/ -n auto --cov=src --cov-report=term-missing
 	@echo "✅ Quality gate passed (read-only)."
 
 # Read-only frontend gate: type check, then a production build.
@@ -794,10 +801,20 @@ check:
 # contributor path does not install. `make ci` runs both.
 # The build matters as well as tsc: vite resolves imports and fails on a module
 # tsc is happy to type-check but cannot bundle.
-check-frontend:
+# FRONTEND_IN_DOCKER=1 keeps the full pre-push gate portable without host npm.
+.PHONY: check-frontend check-frontend-host
+check-frontend: $(if $(filter 1,$(FRONTEND_IN_DOCKER)),game-runtime-verify,check-frontend-host)
+
+check-frontend-host:
 	@echo "🔎 Running read-only frontend gate..."
 	@if [ ! -d frontend/node_modules ]; then cd frontend && npm ci; fi
 	@cd frontend && npm run typecheck
+	@cd frontend && npm run test:racing
+	@cd frontend && npm run test:healthtech
+	@cd frontend && npm run test:game-runtime
+	@cd frontend && npm run test:capture
+	@cd frontend && npm run test:local
+	@cd frontend && npm run test:cases
 	@cd frontend && npx vite build
 	@echo "✅ Frontend gate passed (read-only)."
 
@@ -1028,6 +1045,40 @@ prompts:
 prompts-check:
 	@. $(VENV_DIR)/bin/activate && python scripts/build_prompt_variants.py --check
 
+# Regenerate each healthtech case's `starter/` from its hidden `grader/persona.json`.
+healthtech-personas:
+	@. $(VENV_DIR)/bin/activate && python benchmarks/_healthtech/build_personas.py
+
+# Fail if any healthtech `starter/` file drifted from its persona (CI drift gate).
+healthtech-personas-check:
+	@. $(VENV_DIR)/bin/activate && python benchmarks/_healthtech/build_personas.py --check
+
+# Download the HealthBench consensus file, verify its sha256 and extract
+# healthbench-consensus-v1's prompts and rubrics into git-ignored paths.
+healthbench-fetch:
+	@. $(VENV_DIR)/bin/activate && python scripts/healthbench_fetch.py
+
+# A built agent plays an intake persona over HTTP and the lab grades it
+# (docs/healthtech-cases.md, "A built agent plays"). BASE_URL is required and
+# has no default: nothing here targets a deployed service on its own.
+# Example: make healthtech-agent-episode CASE=intake-play-t2 AGENT=intake BASE_URL=http://localhost:8000 INTAKE_ID=<flow>
+# Optional: TOKEN (demo-user bearer), ROUTER_MODEL, MAX_TURNS, OUT, and for
+# AGENT=r4d: R4D_MODEL, LANGUAGE (read from the make command line only, since
+# LANGUAGE is also a gettext environment variable on many shells).
+.PHONY: healthtech-agent-episode
+healthtech-agent-episode:
+	@[ -n "$(BASE_URL)" ] || { echo "❌ BASE_URL is required (e.g. http://localhost:8000); there is no default."; exit 1; }
+	@[ -n "$(CASE)" ] || { echo "❌ CASE is required (intake-play-t1, -t2 or -t3)."; exit 1; }
+	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src python scripts/healthtech_agent_episode.py \
+		--case "$(CASE)" --agent "$(if $(AGENT),$(AGENT),intake)" --base-url "$(BASE_URL)" \
+		$(if $(INTAKE_ID),--intake-id "$(INTAKE_ID)",) \
+		$(if $(TOKEN),--token "$(TOKEN)",) \
+		$(if $(ROUTER_MODEL),--router-model "$(ROUTER_MODEL)",) \
+		$(if $(R4D_MODEL),--r4d-model "$(R4D_MODEL)",) \
+		$(if $(filter command line,$(origin LANGUAGE)),--language "$(LANGUAGE)",) \
+		$(if $(MAX_TURNS),--max-turns "$(MAX_TURNS)",) \
+		$(if $(OUT),--out "$(OUT)",)
+
 # Remove all external skills and reset native views to internal-only.
 purge-external-skills:
 	@$(SKILLS_SYNC) purge
@@ -1122,4 +1173,39 @@ clean:
 .DEFAULT_GOAL := help
 
 # Declare phony targets
-.PHONY: auth-codex auth-gemini auth-status init install setup-hooks opencode opencode-doctor build-api run-api-docker stop-docker build-fresh app-up app-down app-up-prod app-down-prod app-reset-db backup app-smoke-test app-runner-smoke app-test images-3d sandbox-build clean help generate-requirements test test-unit format lint lint-fast fix fix-force check typecheck ci template-remote-setup template-sync-preview template-sync-merge template-sync-rebase setup-claude-skills setup-antigravity-skills setup-opencode-skills sync-agents render-adapters sync-skills check-sync prompts prompts-check purge-external-skills sync-gateway-models set-password demo-check harness-check harness-export case-import app-worker-host app-api-host app-host improve harness-proposal harness-proposal-issue harness-status harness-sync-preview harness-sync-branch harness-sync-clean langfuse-check langfuse-export langfuse-backfill prune skill-census skill-profile skill-profile-experiment refine-skill add-skill-trial stage-candidate
+.PHONY: auth-codex auth-gemini auth-status init install setup-hooks opencode opencode-doctor build-api run-api-docker stop-docker build-fresh app-up app-down app-up-prod app-down-prod app-reset-db backup app-smoke-test app-runner-smoke app-test images-3d sandbox-build clean help generate-requirements test test-unit format lint lint-fast fix fix-force check typecheck ci template-remote-setup template-sync-preview template-sync-merge template-sync-rebase setup-claude-skills setup-antigravity-skills setup-opencode-skills sync-agents render-adapters sync-skills check-sync prompts prompts-check healthtech-personas healthtech-personas-check healthbench-fetch purge-external-skills sync-gateway-models set-password demo-check harness-check harness-export case-import app-worker-host app-api-host app-host improve harness-proposal harness-proposal-issue harness-status harness-sync-preview harness-sync-branch harness-sync-clean langfuse-check langfuse-export langfuse-backfill prune skill-census skill-profile skill-profile-experiment refine-skill add-skill-trial stage-candidate
+
+# Text gameplay contract fixture (PR1); this does not run a coding benchmark.
+# MODEL is optional and must identify an already loaded LM Studio model.
+.PHONY: gameplay-episode gameplay-verify
+gameplay-episode:
+	@[ -n "$(EPISODE)" ] || { echo "EPISODE is required (use a new id for each recording)."; exit 1; }
+	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src python scripts/gameplay_episode.py --episode-id "$(EPISODE)" $(if $(MODEL),--model "$(MODEL)",) $(if $(BASE_URL),--base-url "$(BASE_URL)",) $(if $(SEED),--seed "$(SEED)",)
+
+gameplay-verify:
+	@[ -n "$(REPLAY)" ] || { echo "REPLAY is required."; exit 1; }
+	@. $(VENV_DIR)/bin/activate && PYTHONPATH=${PWD}/src python scripts/gameplay_episode.py --verify "$(REPLAY)"
+
+# Purpose-built fixed-game runtime: no host Node/npm or game-engine installation.
+.PHONY: game-runtime-build game-runtime-up game-runtime-check
+game-runtime-build:
+	@docker compose build game-runtime
+
+game-runtime-up:
+	@docker compose up -d game-runtime
+
+game-runtime-check:
+	@docker compose run --rm --no-deps game-runtime node game-runtime/cli.mjs calibrate
+
+# Build-stage verification uses locked tools inside Docker, not host npm.
+.PHONY: game-runtime-verify
+game-runtime-verify:
+	@docker build --target verify -f Dockerfile.game-runtime .
+
+.PHONY: vision-up vision-down
+vision-up:
+	@docker compose --profile vision build capture
+	@docker compose --profile vision up -d --wait capture
+
+vision-down:
+	@docker compose --profile vision stop capture

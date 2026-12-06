@@ -21,6 +21,7 @@ from fastapi import (
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from harness_lab_app.adhoc_api import adhoc_router
 from harness_lab_app.artifact_service import ArtifactService
 from harness_lab_app.attribution_service import AttributionService
 from harness_lab_app.audit_service import AuditService
@@ -34,6 +35,11 @@ from harness_lab_app.auth import (
 )
 from harness_lab_app.case_derivation import derive_candidates
 from harness_lab_app.case_draft_service import generate_case_draft
+from harness_lab_app.case_language import (
+    CaseLanguageError,
+    language_codes,
+    resolve_language,
+)
 from harness_lab_app.case_profile import (
     CaseProfileError,
     play_command_for,
@@ -86,13 +92,19 @@ from harness_lab_app.finding_service import (
     FindingNotFoundError,
     FindingService,
 )
+from harness_lab_app.gameplay.api import racing_router
+from harness_lab_app.gameplay.comparison import comparison_router
+from harness_lab_app.gameplay.evidence_api import router as racing_evidence_router
+from harness_lab_app.gameplay.recordings import router as recordings_router
 from harness_lab_app.gateway_catalog_service import GatewayCatalogService
 from harness_lab_app.harness_lifecycle import drafting, sanitizer
 from harness_lab_app.improvement_service import ImprovementError, ImprovementService
+from harness_lab_app.intake_play import interview_view
 from harness_lab_app.leaderboard_service import LeaderboardService
 from harness_lab_app.local_api import local_router
 from harness_lab_app.observability_service import ObservabilityService
 from harness_lab_app.overview_service import OverviewService
+from harness_lab_app.racing_play import racing_replay
 from harness_lab_app.run_service import (
     RunAlreadyExistsError,
     RunBatchTooLargeError,
@@ -110,6 +122,8 @@ from harness_lab_app.schemas import (
     CaseDraftResponse,
     CheckoutAttachRequest,
     CheckoutFromLocalRequest,
+    CliApiKeyUpdate,
+    CliAuthCodeSubmit,
     EnvUpdateRequest,
     ExperimentCreate,
     ExperimentLaunch,
@@ -186,6 +200,18 @@ class ScoreRequest(BaseModel):
     interventions: int
     notes: str = ""
     rubric: dict[str, int] = {}
+
+
+def _resolved_language(case: Any, requested: str) -> str:
+    """The language a run spoke (ADR-0105): asked for, else the case's default.
+
+    ``""`` for a case with one language. A language the case no longer offers
+    is reported as asked rather than hidden: it is what the run was created with.
+    """
+    try:
+        return resolve_language(case, requested)[0]
+    except CaseLanguageError:
+        return requested
 
 
 def _safe_play_command(case: Any) -> str:
@@ -476,6 +502,11 @@ def create_app() -> FastAPI:
     # (ADR-0015).
     app.add_middleware(SessionMiddleware)
     app.include_router(local_router)
+    app.include_router(adhoc_router)
+    app.include_router(racing_router)
+    app.include_router(racing_evidence_router)
+    app.include_router(comparison_router)
+    app.include_router(recordings_router)
 
     @app.on_event("startup")
     def startup() -> None:
@@ -667,12 +698,102 @@ def create_app() -> FastAPI:
 
         return {"clis": native_cli_status()}
 
-    def _native_cli_or_404(harness: str) -> str:
+    def _native_cli_or_404(harness: str, *, api_key: bool = False) -> str:
+        """A subscription CLI (codex/gemini), or — where ``api_key`` — also an
+        API-key one (antigravity_cli). The device-login endpoints never accept
+        the latter: it has no login, only a key."""
+        from harness_lab_app.api_key_auth import HARNESS as API_KEY_HARNESS
         from harness_lab_app.native_auth import NATIVE_SESSION_HARNESSES
 
-        if harness not in NATIVE_SESSION_HARNESSES:
-            raise HTTPException(status_code=404, detail=f"unknown CLI {harness!r}")
+        if harness in NATIVE_SESSION_HARNESSES or (
+            api_key and harness == API_KEY_HARNESS
+        ):
+            return harness
+        raise HTTPException(status_code=404, detail=f"unknown CLI {harness!r}")
+
+    def _api_key_cli_or_404(harness: str) -> str:
+        from harness_lab_app.api_key_auth import HARNESS as API_KEY_HARNESS
+
+        if harness != API_KEY_HARNESS:
+            raise HTTPException(
+                status_code=404, detail=f"{harness!r} is not configured by API key"
+            )
         return harness
+
+    @app.put("/api/harness/clis/{harness}/api-key")
+    def save_cli_api_key(harness: str, body: CliApiKeyUpdate):
+        """Store a Gemini API key for the Antigravity CLI harness.
+
+        Validated here, written by the worker (the API mounts the store
+        read-only), and never echoed back: the response is the operation's
+        state, poll ``GET …/api-key``. The key is not logged, not stored in
+        the database and not written to ``.env``."""
+        from harness_lab_app import native_connect
+        from harness_lab_app.api_key_auth import take_drop, validate_key, write_drop
+        from harness_lab_app.celery_app import enqueue_save_api_key
+
+        harness = _api_key_cli_or_404(harness)
+        try:
+            key = validate_key(body.api_key.get_secret_value())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        directory = native_connect.state_dir()
+        drop = write_drop(key, directory)
+        try:
+            enqueue_save_api_key(harness, drop)
+        except Exception as exc:
+            take_drop(drop, directory)  # nobody will collect it
+            raise HTTPException(
+                status_code=503,
+                detail=f"Worker queue unreachable: {type(exc).__name__}",
+            ) from exc
+        return native_connect.write_state(harness, "key", {"state": "queued"})
+
+    @app.get("/api/harness/clis/{harness}/api-key")
+    def read_cli_api_key(harness: str):
+        """The last save/remove of the key, and whether one is stored (its
+        last four characters, never the key)."""
+        from harness_lab_app import native_connect
+        from harness_lab_app.api_key_auth import key_status
+
+        harness = _api_key_cli_or_404(harness)
+        return {**native_connect.read_state(harness, "key"), "api_key": key_status()}
+
+    @app.delete("/api/harness/clis/{harness}/api-key")
+    def remove_cli_api_key(harness: str):
+        """Forget the key (and its last test and model list)."""
+        from harness_lab_app import native_connect
+        from harness_lab_app.celery_app import enqueue_native_cli
+
+        harness = _api_key_cli_or_404(harness)
+        try:
+            enqueue_native_cli("remove_cli_api_key", harness)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail=f"Worker queue unreachable: {exc}"
+            ) from exc
+        return native_connect.write_state(harness, "key", {"state": "queued"})
+
+    @app.post("/api/harness/clis/{harness}/models")
+    def refresh_cli_models(harness: str):
+        """Ask the CLI which models it offers with this key (``agy models``)."""
+        from harness_lab_app import native_connect
+        from harness_lab_app.celery_app import enqueue_native_cli
+
+        harness = _api_key_cli_or_404(harness)
+        try:
+            enqueue_native_cli("refresh_cli_models", harness)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail=f"Worker queue unreachable: {exc}"
+            ) from exc
+        return native_connect.write_state(harness, "models", {"state": "queued"})
+
+    @app.get("/api/harness/clis/{harness}/models")
+    def read_cli_models(harness: str):
+        from harness_lab_app import native_connect
+
+        return native_connect.read_state(_api_key_cli_or_404(harness), "models")
 
     @app.post("/api/harness/clis/{harness}/connect")
     def connect_native_cli(harness: str, regenerate: bool = False):
@@ -686,12 +807,13 @@ def create_app() -> FastAPI:
         from harness_lab_app import native_connect
         from harness_lab_app.celery_app import enqueue_native_cli
 
-        harness = _native_cli_or_404(harness)
+        harness = _native_cli_or_404(harness, api_key=True)
         if harness in native_connect.UNAVAILABLE:
             raise HTTPException(
                 status_code=409, detail=native_connect.UNAVAILABLE[harness]
             )
-        if harness not in native_connect.CONNECTABLE:
+        # antigravity_cli: the CLI's own Google sign-in (ADR-0097).
+        if harness not in native_connect.CONNECTABLE and harness != "antigravity_cli":
             raise HTTPException(status_code=409, detail="not connectable from the UI")
         current = native_connect.read_login(harness)
         if not regenerate and native_connect.login_in_flight(current):
@@ -722,7 +844,36 @@ def create_app() -> FastAPI:
         lifetime reads ``expired`` and ``server_time`` anchors the countdown."""
         from harness_lab_app import native_connect
 
-        return native_connect.read_login(_native_cli_or_404(harness))
+        return native_connect.read_login(_native_cli_or_404(harness, api_key=True))
+
+    @app.post("/api/harness/clis/{harness}/connect/code")
+    def submit_native_cli_code(harness: str, body: CliAuthCodeSubmit):
+        """The authorization code Google showed after an Antigravity sign-in
+        (ADR-0097). Handed to the attempt's worker as a 0600 file, never
+        through the broker, never logged; the worker types it into agy."""
+        from harness_lab_app import native_connect
+        from harness_lab_app.agy_account import validate_code
+
+        if harness != "antigravity_cli":
+            raise HTTPException(status_code=404, detail="no code sign-in for this CLI")
+        current = native_connect.read_login(harness)
+        if current.get("state") != "waiting" or current.get("exchanging"):
+            raise HTTPException(
+                status_code=409,
+                detail="No sign-in is waiting for a code. Start one with Sign in.",
+            )
+        try:
+            code = validate_code(body.code.get_secret_value())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        attempt = str(current.get("attempt") or "")
+        try:
+            native_connect.write_code_drop(harness, attempt, code)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(
+                status_code=409, detail="The sign-in changed; start it again."
+            ) from exc
+        return {**current, "code_submitted": True}
 
     @app.post("/api/harness/clis/{harness}/test")
     def test_native_cli(harness: str, model: str = ""):
@@ -731,7 +882,7 @@ def create_app() -> FastAPI:
         from harness_lab_app import native_connect
         from harness_lab_app.celery_app import enqueue_native_cli
 
-        harness = _native_cli_or_404(harness)
+        harness = _native_cli_or_404(harness, api_key=True)
         try:
             enqueue_native_cli("test_native_cli", harness, model=model)
         except Exception as exc:
@@ -746,7 +897,9 @@ def create_app() -> FastAPI:
     def test_native_cli_state(harness: str):
         from harness_lab_app import native_connect
 
-        return native_connect.read_state(_native_cli_or_404(harness), "test")
+        return native_connect.read_state(
+            _native_cli_or_404(harness, api_key=True), "test"
+        )
 
     @app.delete("/api/harness/clis/{harness}/connect")
     def disconnect_native_cli(harness: str):
@@ -755,7 +908,7 @@ def create_app() -> FastAPI:
         The worker does it: the API mounts the store read-only."""
         from harness_lab_app.celery_app import enqueue_native_cli
 
-        harness = _native_cli_or_404(harness)
+        harness = _native_cli_or_404(harness, api_key=True)
         try:
             enqueue_native_cli("disconnect_native_cli", harness)
         except Exception as exc:
@@ -1811,6 +1964,7 @@ def create_app() -> FastAPI:
                 reps=data.repetitions,
                 minimal_disabled=profile_disabled("minimal"),
                 effort=data.effort,
+                case_language=data.case_language,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -2669,6 +2823,14 @@ def create_app() -> FastAPI:
             "candidates": [candidate.as_dict() for candidate in candidates],
         }
 
+    def _case_payload(case: Any) -> dict[str, Any]:
+        """A case as the browser reads it: its row, plus the languages it offers.
+
+        ``languages`` is the codes alone, default first, ``[]`` for a case with
+        one language (ADR-0105): what a run form needs to offer the choice.
+        """
+        return {**case.model_dump(), "languages": language_codes(case)}
+
     @app.get("/api/cases")
     def list_cases(origin_target_id: str = "", session: Session = Depends(get_session)):
         """Every case, or the library of one repository (ADR-0042)."""
@@ -2677,12 +2839,12 @@ def create_app() -> FastAPI:
             cases = [
                 case for case in cases if case.origin_target_id == origin_target_id
             ]
-        return cases
+        return [_case_payload(case) for case in cases]
 
     @app.get("/api/cases/{case_id}")
     def get_case(case_id: str, session: Session = Depends(get_session)):
         try:
-            return CaseService(session).get_case(case_id)
+            return _case_payload(CaseService(session).get_case(case_id))
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -3042,6 +3204,10 @@ def create_app() -> FastAPI:
             "executor_model": config.executor_model or "",
             # "" is the CLI's own default (ADR-0081), not an unknown.
             "executor_effort": config.executor_effort,
+            # The interview language asked for (ADR-0105; "" = the case's
+            # default), and the one that resolves to: what the run spoke.
+            "case_language": config.case_language,
+            "language": _resolved_language(case, config.case_language),
             "planner_model": config.planner_model or "",
             "target_repo_id": config.target_repo_id,
             "target_name": target.name if target else "",
@@ -3066,7 +3232,45 @@ def create_app() -> FastAPI:
             # game really bound, read from the grader's harvest of its InputMap.
             "play_guide": _safe_play_guide(case),
             "bound_keys": _bound_keys(get_settings().data_runs_dir / run.run_id),
+            # A graded racing episode can be watched again on the run page.
+            "racing_replay": racing_replay(get_settings().data_runs_dir / run.run_id)
+            is not None,
+            # A graded patient interview can be read turn by turn on the run page.
+            "interview": interview_view(get_settings().data_runs_dir / run.run_id)
+            is not None,
         }
+
+    @app.get("/api/runs/{run_id}/interview")
+    def get_interview(run_id: str, session: Session = Depends(get_session)):
+        """The graded patient interview: each ask with the simulator's reply,
+        and the form handed in, read from the grader's report only."""
+        try:
+            RunService(session).get_run(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        view = interview_view(get_settings().data_runs_dir / run_id)
+        if view is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No graded interview for this run.",
+            )
+        return view
+
+    @app.get("/api/runs/{run_id}/racing-replay")
+    def get_racing_replay(run_id: str, session: Session = Depends(get_session)):
+        """The graded racing episode — condition and accepted controls — to
+        replay on the run page with the lab's own engine (ADR-0103)."""
+        try:
+            RunService(session).get_run(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        replay = racing_replay(get_settings().data_runs_dir / run_id)
+        if replay is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No graded racing episode for this run.",
+            )
+        return replay
 
     @app.get("/api/runs/{run_id}/validation")
     def get_validation(run_id: str, session: Session = Depends(get_session)):
@@ -3378,9 +3582,16 @@ def create_app() -> FastAPI:
         # owns the docker socket), not in the API process. Enqueue and let the
         # frontend poll GET /validation.
         try:
-            RunService(session).get_run(run_id)
+            run = RunService(session).get_run(run_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if run.purged_at is not None:
+            # Light mode deleted the workspace (ADR-0095): re-validating would
+            # overwrite the recorded result with a failure about a missing tree.
+            raise HTTPException(
+                status_code=409,
+                detail="This run's workspace was purged; its recorded validation stands.",
+            )
         enqueue_validation(run_id)
         return {"status": "queued", "run_id": run_id}
 
@@ -3471,6 +3682,8 @@ def create_app() -> FastAPI:
             return service.retry_run(run_id, mode)
         except RunRetryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RunPreflightError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/runs/{run_id}/continue")
     def continue_run(
